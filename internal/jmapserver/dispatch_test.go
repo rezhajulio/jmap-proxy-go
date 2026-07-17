@@ -84,7 +84,7 @@ func TestResultReference(t *testing.T) {
 		Using: []string{CapCore},
 		MethodCalls: []MethodCall{
 			{Name: "Test/list", Args: json.RawMessage(`{}`), ID: "c1"},
-			{Name: "Test/get", Args: json.RawMessage(`{"ids#":{"resultOf":"c1","name":"Test/list","path":"/ids"}}`), ID: "c2"},
+			{Name: "Test/get", Args: json.RawMessage(`{"#ids":{"resultOf":"c1","name":"Test/list","path":"/ids"}}`), ID: "c2"},
 		},
 	}
 	responses := r.Dispatch(&CallContext{}, req)
@@ -116,7 +116,7 @@ func TestResultReferenceMissingSource(t *testing.T) {
 	req := &Request{
 		Using: []string{CapCore},
 		MethodCalls: []MethodCall{
-			{Name: "Test/get", Args: json.RawMessage(`{"ids#":{"resultOf":"nope","name":"Test/list","path":"/ids"}}`), ID: "c1"},
+			{Name: "Test/get", Args: json.RawMessage(`{"#ids":{"resultOf":"nope","name":"Test/list","path":"/ids"}}`), ID: "c1"},
 		},
 	}
 	responses := r.Dispatch(&CallContext{}, req)

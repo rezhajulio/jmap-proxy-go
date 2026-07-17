@@ -119,6 +119,7 @@ func cmdServe(args []string) {
 	router := jmapserver.NewRouter()
 	jmapserver.RegisterCoreMethods(router)
 	jmapmail.RegisterMailboxMethods(router)
+	jmapmail.RegisterEmailMethods(router)
 
 	srv := &jmapserver.Server{
 		Router:  router,

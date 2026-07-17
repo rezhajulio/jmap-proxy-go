@@ -41,6 +41,14 @@ func TestDiffInconsistentIDMapping(t *testing.T) {
 	}
 }
 
+func TestDiffThreadEmailIdsTreatedAsOpaque(t *testing.T) {
+	ref := decode(t, `{"list":[{"id":"ref-e1"},{"id":"ref-e2"}],"emailIds":["ref-e1","ref-e2"]}`)
+	cand := decode(t, `{"list":[{"id":"cand-e1"},{"id":"cand-e2"}],"emailIds":["cand-e1","cand-e2"]}`)
+	if diffs := Diff("t", ref, cand); len(diffs) != 0 {
+		t.Fatalf("expected no diffs (emailIds should be treated as opaque), got %v", diffs)
+	}
+}
+
 func TestDiffMailboxIdsSetConsistency(t *testing.T) {
 	ref := decode(t, `{"list":[{"id":"M1"},{"id":"M2"}],"mailboxIds":{"M1":true,"M2":true}}`)
 	cand := decode(t, `{"list":[{"id":"C1"},{"id":"C2"}],"mailboxIds":{"C1":true,"C2":true}}`)

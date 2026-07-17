@@ -1,0 +1,8 @@
+{
+  "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+  "methodCalls": [
+    ["Email/query", {"sort": [{"property": "receivedAt", "isAscending": false}], "limit": 3, "calculateTotal": true}, "q1"],
+    ["Email/get", {"#ids": {"resultOf": "q1", "name": "Email/query", "path": "/ids"}, "properties": ["id", "threadId", "mailboxIds", "keywords", "size", "receivedAt", "subject", "hasAttachment", "preview"]}, "g1"],
+    ["Thread/get", {"#ids": {"resultOf": "g1", "name": "Email/get", "path": "/list/*/threadId"}, "properties": ["id", "emailIds"]}, "t1"]
+  ]
+}

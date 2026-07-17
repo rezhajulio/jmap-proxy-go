@@ -24,6 +24,7 @@ var idKeys = map[string]bool{
 	"accountId":    true,
 	"mailboxIds":   true,
 	"ids":          true,
+	"emailIds":     true,
 }
 
 // stateKeys are JMAP state tokens - opaque and server-specific, with no

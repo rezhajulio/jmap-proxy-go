@@ -200,11 +200,10 @@ func NewMethodError(errType, description string) error {
 
 // resolveReferences walks args looking for single-key objects of the form
 // {"resultOf": callId, "name": methodName, "path": jsonPointer} anywhere a
-// property is expected, per RFC 8620 §3.7 ("ResultReference"). JMAP restricts
-// these to specific argument names (conventionally suffixed "#" instead of
-// the property name, e.g. "ids#" instead of "ids"), so we look for
-// object keys ending in "#" and replace them with the dereferenced value
-// under the un-suffixed key.
+// property is expected, per RFC 8620 §3.7 ("ResultReference"). The argument
+// name is the referenced property's name prefixed with "#" (e.g. "#ids"
+// resolves into "ids"), so we look for object keys starting with "#" and
+// replace them with the dereferenced value under the un-prefixed key.
 func resolveReferences(args json.RawMessage, prior []MethodCall, createdIDs map[string]string) (json.RawMessage, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(args, &obj); err != nil {
@@ -214,7 +213,7 @@ func resolveReferences(args json.RawMessage, prior []MethodCall, createdIDs map[
 
 	resolved := map[string]json.RawMessage{}
 	for k, v := range obj {
-		if !strings.HasSuffix(k, "#") {
+		if !strings.HasPrefix(k, "#") {
 			resolved[k] = v
 			continue
 		}
@@ -247,7 +246,7 @@ func resolveReferences(args json.RawMessage, prior []MethodCall, createdIDs map[
 			return nil, fmt.Errorf("result reference %q: %w", k, err)
 		}
 
-		propName := strings.TrimSuffix(k, "#")
+		propName := strings.TrimPrefix(k, "#")
 		resolved[propName] = mustMarshal(val)
 	}
 

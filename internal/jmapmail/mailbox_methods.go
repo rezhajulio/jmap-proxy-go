@@ -65,7 +65,7 @@ func handleMailboxGet(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any
 		}
 		sort.Strings(ids)
 	} else {
-		ids = *args.IDs
+		ids = dedupeIDs(*args.IDs)
 	}
 
 	for _, id := range ids {
@@ -215,32 +215,9 @@ func handleMailboxQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (a
 		ids[i] = jm.ID
 	}
 
-	position := args.Position
-	if args.Anchor != nil {
-		idx := -1
-		for i, id := range ids {
-			if id == *args.Anchor {
-				idx = i
-				break
-			}
-		}
-		if idx < 0 {
-			return nil, jmapserver.NewMethodError("anchorNotFound", "anchor id not present in the query result")
-		}
-		position = idx + args.AnchorOffset
-	} else if position < 0 {
-		position = len(ids) + position
-	}
-	if position < 0 {
-		position = 0
-	}
-	if position > len(ids) {
-		position = len(ids)
-	}
-
-	end := len(ids)
-	if args.Limit != nil && position+*args.Limit < end {
-		end = position + *args.Limit
+	position, page, err := paginateIDs(ids, args.Position, args.Anchor, args.AnchorOffset, args.Limit)
+	if err != nil {
+		return nil, err
 	}
 
 	result := queryResult{
@@ -248,7 +225,7 @@ func handleMailboxQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (a
 		QueryState:          mailboxSetState(mailboxes),
 		CanCalculateChanges: false,
 		Position:            position,
-		IDs:                 ids[position:end],
+		IDs:                 page,
 		Limit:               args.Limit,
 	}
 	if args.CalculateTotal {

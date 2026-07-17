@@ -136,14 +136,18 @@ suite against `jmap.gakoy.com` for that method's case files.
 
 ### Milestone 1 — read path
 - [ ] `Mailbox/get`, `Mailbox/query`, `Mailbox/changes`
-- [ ] `Email/get`, `Email/query` (filters, sort, pagination, `calculateTotal`), `Email/changes`
-- [ ] `Thread/get`
+- [x] `Email/get`, `Email/query` (filters, sort, pagination, `calculateTotal`), `Email/changes`
+- [x] `Thread/get`
 - [x] IMAP sync engine: LIST/folder mapping with SPECIAL-USE + role inference
       (this is where jmap-perl bug #63 lived — differential-test folder role
       assignment specifically, against every folder in the test account)
-- [ ] CONDSTORE/QRESYNC-based incremental sync (`go-imap`'s support)
-- [ ] MIME parsing → `bodyStructure`, `textBody`, `htmlBody`, `bodyValues`, `preview`, `hasAttachment`
-- [ ] Threading (References/In-Reply-To grouping)
+- [ ] CONDSTORE/QRESYNC-based incremental sync (`go-imap`'s support) — every
+      call currently does a full re-scan; see the `threadGraph`/`loadAllEmails`
+      TODOs in `internal/jmapmail`
+- [x] MIME parsing → `textBody`, `htmlBody`, `bodyValues`, `preview`,
+      `hasAttachment` (raw `bodyStructure` property itself not yet exposed)
+- [x] Threading (Message-ID/In-Reply-To grouping; not a full References-header
+      walk - see `internal/jmapmail/thread.go`)
 
 ### Milestone 2 — write path
 - [ ] `Mailbox/set` (create/update/destroy, `onDestroyRemoveEmails`)
