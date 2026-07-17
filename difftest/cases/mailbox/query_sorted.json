@@ -1,0 +1,6 @@
+{
+  "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+  "methodCalls": [
+    ["Mailbox/query", {"sort": [{"property": "name", "isAscending": true}], "calculateTotal": true}, "c1"]
+  ]
+}

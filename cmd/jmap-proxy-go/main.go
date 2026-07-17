@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 
 	"github.com/monperrus/jmap-proxy-go/internal/credentials"
+	"github.com/monperrus/jmap-proxy-go/internal/imapsync"
+	"github.com/monperrus/jmap-proxy-go/internal/jmapmail"
 	"github.com/monperrus/jmap-proxy-go/internal/jmapserver"
 	"github.com/monperrus/jmap-proxy-go/internal/store"
 )
@@ -112,20 +114,25 @@ func cmdServe(args []string) {
 	defer db.Close()
 
 	auth := &accountAuthenticator{store: db, creds: creds}
+	backend := &imapBackend{store: db, creds: creds}
 
 	router := jmapserver.NewRouter()
 	jmapserver.RegisterCoreMethods(router)
+	jmapmail.RegisterMailboxMethods(router)
 
 	srv := &jmapserver.Server{
 		Router:  router,
 		Auth:    auth,
 		BaseURL: *baseURL,
 		SessionState: func(accountID string) string {
-			// TODO(M1): derive from IMAP UIDVALIDITY/HIGHESTMODSEQ once the
-			// sync engine exists; a constant is RFC-valid but never
-			// invalidates client caches.
-			return "1"
+			state, err := backend.sessionState(accountID)
+			if err != nil {
+				log.Printf("session state for %s: %v", accountID, err)
+				return "0"
+			}
+			return state
 		},
+		PrepareContext: backend.prepareContext,
 	}
 
 	mux := http.NewServeMux()
@@ -157,6 +164,43 @@ func (a *accountAuthenticator) Authenticate(ctx context.Context, username, passw
 		return false, err
 	}
 	return subtle.ConstantTimeCompare([]byte(actual), []byte(password)) == 1, nil
+}
+
+// imapBackend connects the JMAP layer to the account's IMAP server: one
+// connection per HTTP request, attached to the request's CallContext.
+type imapBackend struct {
+	store *store.Store
+	creds *credentials.Store
+}
+
+func (b *imapBackend) connect(ctx context.Context, email string) (*imapsync.Conn, error) {
+	acct, err := b.store.GetAccount(ctx, email)
+	if err != nil {
+		return nil, fmt.Errorf("look up account: %w", err)
+	}
+	password, err := b.creds.Decrypt(acct.EncryptedPassword)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt password: %w", err)
+	}
+	return imapsync.Connect(acct.IMAPHost, acct.IMAPPort, imapsync.Security(acct.IMAPSecurity), acct.LoginUser, password)
+}
+
+func (b *imapBackend) prepareContext(ctx *jmapserver.CallContext) (func(), error) {
+	conn, err := b.connect(context.Background(), ctx.AccountID)
+	if err != nil {
+		return nil, fmt.Errorf("connect to IMAP backend: %w", err)
+	}
+	jmapmail.WithConn(ctx.Values, conn)
+	return func() { conn.Close() }, nil
+}
+
+func (b *imapBackend) sessionState(email string) (string, error) {
+	conn, err := b.connect(context.Background(), email)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	return jmapmail.ComputeState(conn)
 }
 
 func cmdAccount(args []string) {

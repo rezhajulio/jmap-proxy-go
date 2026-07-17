@@ -23,6 +23,13 @@ type Server struct {
 	// (RFC 8620 §2, changes whenever anything in the session object would
 	// change - e.g. a mailbox is added).
 	SessionState func(accountID string) string
+	// PrepareContext runs once per POST /jmap request, after auth and
+	// before any method call, to attach account-specific state (e.g. an
+	// IMAP connection) to ctx.Values. If it returns an error the request
+	// fails with a serverFail-shaped problem response. The returned
+	// cleanup, if non-nil, runs after every method call in the batch has
+	// been dispatched. Optional.
+	PrepareContext func(ctx *CallContext) (cleanup func(), err error)
 }
 
 // WellKnownHandler implements GET /.well-known/jmap -> 301 -> /session.
@@ -62,7 +69,17 @@ func (s *Server) JMAPHandler() http.HandlerFunc {
 			return
 		}
 
-		ctx := &CallContext{AccountID: username, Username: username}
+		ctx := &CallContext{AccountID: username, Username: username, Values: map[string]any{}}
+		if s.PrepareContext != nil {
+			cleanup, err := s.PrepareContext(ctx)
+			if cleanup != nil {
+				defer cleanup()
+			}
+			if err != nil {
+				writeProblem(w, problem("serverFail", http.StatusInternalServerError, err.Error()))
+				return
+			}
+		}
 		responses := s.Router.Dispatch(ctx, &req)
 
 		resp := Response{

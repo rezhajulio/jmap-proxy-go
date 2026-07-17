@@ -98,6 +98,10 @@ type MethodHandler func(ctx *CallContext, args json.RawMessage) (result any, err
 type CallContext struct {
 	AccountID string
 	Username  string
+	// Values holds request-scoped state set up by Server.PrepareContext
+	// (e.g. an IMAP connection), so method handlers in other packages don't
+	// need jmapserver to know about their concrete types.
+	Values map[string]any
 }
 
 // Router dispatches method calls by name and resolves the capabilities a

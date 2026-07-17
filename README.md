@@ -138,7 +138,7 @@ suite against `jmap.gakoy.com` for that method's case files.
 - [ ] `Mailbox/get`, `Mailbox/query`, `Mailbox/changes`
 - [ ] `Email/get`, `Email/query` (filters, sort, pagination, `calculateTotal`), `Email/changes`
 - [ ] `Thread/get`
-- [ ] IMAP sync engine: LIST/folder mapping with SPECIAL-USE + role inference
+- [x] IMAP sync engine: LIST/folder mapping with SPECIAL-USE + role inference
       (this is where jmap-perl bug #63 lived — differential-test folder role
       assignment specifically, against every folder in the test account)
 - [ ] CONDSTORE/QRESYNC-based incremental sync (`go-imap`'s support)
