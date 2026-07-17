@@ -1,0 +1,9 @@
+/jmap-proxy-go
+/difftest-bin
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+.env
+__pycache__/
+*.pyc

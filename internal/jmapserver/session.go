@@ -1,0 +1,82 @@
+// Package jmapserver implements the RFC 8620 JMAP Core transport: the
+// session object, POST /jmap method-call dispatch with result references,
+// and request-level RFC 7807 problem-detail errors.
+package jmapserver
+
+// Session is the RFC 8620 §2 Session object.
+type Session struct {
+	Capabilities    map[string]any     `json:"capabilities"`
+	Accounts        map[string]Account `json:"accounts"`
+	PrimaryAccounts map[string]string  `json:"primaryAccounts"`
+	Username        string             `json:"username"`
+	APIURL          string             `json:"apiUrl"`
+	DownloadURL     string             `json:"downloadUrl"`
+	UploadURL       string             `json:"uploadUrl"`
+	EventSourceURL  string             `json:"eventSourceUrl"`
+	State           string             `json:"state"`
+}
+
+// Account is the RFC 8620 §2 Account object.
+type Account struct {
+	Name                string         `json:"name"`
+	IsPersonal          bool           `json:"isPersonal"`
+	IsReadOnly          bool           `json:"isReadOnly"`
+	AccountCapabilities map[string]any `json:"accountCapabilities"`
+}
+
+const (
+	CapCore = "urn:ietf:params:jmap:core"
+	CapMail = "urn:ietf:params:jmap:mail"
+)
+
+// CoreCapability is the value advertised for urn:ietf:params:jmap:core.
+type CoreCapability struct {
+	MaxSizeUpload         uint64   `json:"maxSizeUpload"`
+	MaxConcurrentUpload   uint64   `json:"maxConcurrentUpload"`
+	MaxSizeRequest        uint64   `json:"maxSizeRequest"`
+	MaxConcurrentRequests uint64   `json:"maxConcurrentRequests"`
+	MaxCallsInRequest     uint64   `json:"maxCallsInRequest"`
+	MaxObjectsInGet       uint64   `json:"maxObjectsInGet"`
+	MaxObjectsInSet       uint64   `json:"maxObjectsInSet"`
+	CollationAlgorithms   []string `json:"collationAlgorithms"`
+}
+
+// BuildSession assembles a session object for a single-account (accountId ==
+// username) IMAP-backed deployment.
+func BuildSession(baseURL, username, state string) Session {
+	accountID := username
+	return Session{
+		Capabilities: map[string]any{
+			CapCore: CoreCapability{
+				MaxSizeUpload:         50_000_000,
+				MaxConcurrentUpload:   4,
+				MaxSizeRequest:        10_000_000,
+				MaxConcurrentRequests: 4,
+				MaxCallsInRequest:     32,
+				MaxObjectsInGet:       500,
+				MaxObjectsInSet:       500,
+				CollationAlgorithms:   []string{"i;unicode-casemap"},
+			},
+			CapMail: map[string]any{},
+		},
+		Accounts: map[string]Account{
+			accountID: {
+				Name:       username,
+				IsPersonal: true,
+				IsReadOnly: false,
+				AccountCapabilities: map[string]any{
+					CapMail: map[string]any{},
+				},
+			},
+		},
+		PrimaryAccounts: map[string]string{
+			CapMail: accountID,
+		},
+		Username:       username,
+		APIURL:         baseURL + "/jmap",
+		DownloadURL:    baseURL + "/download/{accountId}/{blobId}/{name}?type={type}",
+		UploadURL:      baseURL + "/upload/{accountId}",
+		EventSourceURL: baseURL + "/eventsource?types={types}&closeafter={closeafter}&ping={ping}",
+		State:          state,
+	}
+}

@@ -53,7 +53,7 @@ Point `jmap-experiment`'s existing suite at the Go implementation directly:
 cd ../jmap-experiment
 export JMAP_SESSION_URL='http://localhost:9000/.well-known/jmap'   # jmap-proxy-go, running locally
 export JMAP_USERNAME='martin@agents.usemajordomo.com'
-export JMAP_PASSWORD="$(kuzymail show-password --profile martin@agents.usemajordomo.com)"  # or keyring
+export JMAP_PASSWORD="$(kuzymail secret --profile martin@agents.usemajordomo.com)"  # or keyring
 python -m unittest discover -v
 ```
 
@@ -77,7 +77,7 @@ go run ./cmd/difftest \
   -reference https://jmap.gakoy.com \
   -candidate http://localhost:9000 \
   -account martin@agents.usemajordomo.com \
-  -password-cmd 'kuzymail show-password --profile martin@agents.usemajordomo.com' \
+  -password-cmd 'kuzymail secret --profile martin@agents.usemajordomo.com' \
   ./difftest/cases/mailbox_get.json
 ```
 
@@ -128,11 +128,11 @@ subset. "Done" means: implemented *and* green in the Layer 2 differential
 suite against `jmap.gakoy.com` for that method's case files.
 
 ### Milestone 0 — transport & session
-- [ ] `GET /.well-known/jmap` → 301 → `/session`
-- [ ] `GET /session` — RFC 8620 session object, Basic auth (decrypt-before-compare — don't reintroduce jmap-perl bug #64)
-- [ ] `POST /jmap` — method-call batching, result references (`#property` / `resultOf`)
-- [ ] Request-level errors as RFC 7807 JSON (`notJSON`, `notRequest`, `unknownCapability`)
-- [ ] `Core/echo`
+- [x] `GET /.well-known/jmap` → 301 → `/session`
+- [x] `GET /session` — RFC 8620 session object, Basic auth (decrypt-before-compare — don't reintroduce jmap-perl bug #64)
+- [x] `POST /jmap` — method-call batching, result references (`#property` / `resultOf`)
+- [x] Request-level errors as RFC 7807 JSON (`notJSON`, `notRequest`, `unknownCapability`)
+- [x] `Core/echo`
 
 ### Milestone 1 — read path
 - [ ] `Mailbox/get`, `Mailbox/query`, `Mailbox/changes`
