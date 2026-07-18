@@ -6,31 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 **jmap-proxy-go** exposes [JMAP](https://jmap.io/) (RFC 8620 core + RFC 8621
-mail) over a plain IMAP + SMTP backend that doesn't speak JMAP natively. It's
-a memory-safe, single-binary reimplementation of the core proxying role of
-[jmapio/jmap-perl](https://github.com/jmapio/jmap-perl), built after finding
-two real bugs in jmap-perl during light real-world use
-([#63](https://github.com/jmapio/jmap-perl/pull/63): broken IMAP folder-role
-detection, [#64](https://github.com/jmapio/jmap-perl/pull/64): comparing an
-encrypted password against a plaintext one and always failing auth).
-
-**Scope: Mail only.** No Calendars, no Contacts, no CalDAV/CardDAV, no OAuth
-provider flows — one backend type, plain IMAP + SMTP with password auth. See
-[Non-goals](#non-goals).
-
-## Why
-
-Bridging JMAP to IMAP is a translation problem, and the interesting bugs live
-in the translation layer, not the JSON layer: folder role inference,
-credential handling, id stability across renames, RFC-required response
-shapes that are easy to get subtly wrong. This project leans on
-[emersion/go-imap](https://github.com/emersion/go-imap) for the mature,
-already-hardened parts (IMAP4rev1/rev2, CONDSTORE, QRESYNC, IDLE), and spends
-its own effort on the translation logic and on a differential-testing harness
-that catches divergence from a known-good reference implementation
-automatically, rather than by manual inspection.
-
-## Status
+mail) over a plain IMAP + SMTP backend that doesn't speak JMAP natively.
 
 Read and write paths for Mail are implemented and covered by unit tests plus
 a differential-testing harness (see [Testing](#testing)) run against a real
@@ -44,6 +20,9 @@ sync) are not yet implemented — see the [Roadmap](#roadmap).
 | Mail write path (`Mailbox/set`, `Email/set`, `Email/import`, `Email/copy`, blob upload/download) | ✅ |
 | Send path (`Identity`, `EmailSubmission`) | ⬜ not started |
 | Push (SSE), `queryChanges`, `Quota/get`, CONDSTORE/QRESYNC incremental sync | ⬜ not started |
+
+**Scope: Mail only.** No Calendars, no Contacts, no CalDAV/CardDAV, no OAuth
+provider flows — one backend type, plain IMAP + SMTP with password auth.
 
 ## Quick start
 
@@ -135,16 +114,11 @@ A few decisions worth knowing about before relying on this:
 - **No incremental IMAP sync yet**: most methods do a full account rescan.
   Correct, not fast, at accounts with many thousands of messages.
 
-## Non-goals
-
-- Calendars, Contacts, CalDAV/CardDAV.
-- OAuth2 provider flows (Gmail, Fastmail) — this proxies to a single IMAP
-  backend with password auth.
-- JMAP-to-JMAP passthrough.
-- Multi-tenant signup UI / webmail — this is a control-plane component, one
-  account per configured backend.
+Inspired from  [jmapio/jmap-perl](https://github.com/jmapio/jmap-perl)
 
 ## Roadmap
+
+Pull requests welcome.
 
 - [ ] `Identity/get`, `EmailSubmission/get`/`set` (SMTP submission)
 - [ ] `GET /eventsource` (SSE push, RFC 8620 §7.3)
