@@ -21,6 +21,7 @@ const maxObjectsInGet = 500
 func RegisterEmailMethods(r *jmapserver.Router) {
 	r.Handle("Email/get", handleEmailGet)
 	r.Handle("Email/query", handleEmailQuery)
+	r.Handle("Email/queryChanges", handleEmailQueryChanges)
 	r.Handle("Email/changes", handleEmailChanges)
 	r.Handle("Email/set", handleEmailSet)
 	r.Handle("Email/import", handleEmailImport)
@@ -36,6 +37,19 @@ func loadAllEmails(ctx *jmapserver.CallContext) ([]imapsync.Email, map[string]im
 	if err != nil {
 		return nil, nil, err
 	}
+	// Use the CONDSTORE-aware cached path when a store is attached (see
+	// internal/jmapmail/email_cache.go); a full rescan is still correct
+	// without one, just slower on large mailboxes.
+	if s, serr := storeFromContext(ctx); serr == nil {
+		return loadAllEmailsWithConnCached(conn, s, ctx.AccountID)
+	}
+	return loadAllEmailsWithConn(conn)
+}
+
+// loadAllEmailsWithConn is loadAllEmails' conn-only core, reusable by
+// callers with no jmapserver.CallContext (e.g. the SSE endpoint's
+// background poll loop - see ComputeEmailState).
+func loadAllEmailsWithConn(conn *imapsync.Conn) ([]imapsync.Email, map[string]imapsync.Mailbox, error) {
 	mailboxes, err := conn.ListMailboxes()
 	if err != nil {
 		return nil, nil, fmt.Errorf("list mailboxes: %w", err)
@@ -170,10 +184,7 @@ func matchesEmailFilter(jm Email, msg imapsync.Email, cond map[string]any) (bool
 			}
 		case "hasAttachment":
 			want, _ := v.(bool)
-			// hasAttachment isn't populated on query-path Email values
-			// (no body fetch); approximate via BODYSTRUCTURE directly,
-			// which FetchEnvelopes already fetched for free.
-			if imapsync.HasAttachment(msg.BodyStructure) != want {
+			if msg.HasAttachment != want {
 				return false, nil
 			}
 		case "before":
@@ -246,24 +257,23 @@ func anyAddressContains(addrs []EmailAddress, needle string) bool {
 	return false
 }
 
-func handleEmailQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any, error) {
-	var args emailQueryArgs
-	if err := json.Unmarshal(rawArgs, &args); err != nil {
-		return nil, jmapserver.NewMethodError("invalidArguments", err.Error())
-	}
-	for _, c := range args.Sort {
+// emailFilteredSortedIDs computes the current Email/query result (ids in
+// order) for filter/sortSpec, plus the current Email state. Shared by
+// Email/query and Email/queryChanges.
+func emailFilteredSortedIDs(ctx *jmapserver.CallContext, filter map[string]any, sortSpec []comparator) (ids []string, state string, err error) {
+	for _, c := range sortSpec {
 		if c.Property != "receivedAt" && c.Property != "size" && c.Property != "subject" {
-			return nil, jmapserver.NewMethodError("unsupportedSort", "Email/query only supports sorting by receivedAt, size, and subject, got "+c.Property)
+			return nil, "", jmapserver.NewMethodError("unsupportedSort", "Email/query only supports sorting by receivedAt, size, and subject, got "+c.Property)
 		}
 	}
 
 	allEmails, _, err := loadAllEmails(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	resolver, err := resolverFromContext(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	graph := buildThreadGraph(allEmails)
 
@@ -279,18 +289,18 @@ func handleEmailQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any
 		}
 		id := encodeEmailID(msg.MailboxName, msg.UID)
 		jm := fromIMAPEmail(resolver, msg, threadIDFor(graph, messageID, id), nil)
-		ok, err := evalFilter(args.Filter, func(cond map[string]any) (bool, error) {
+		ok, ferr := evalFilter(filter, func(cond map[string]any) (bool, error) {
 			return matchesEmailFilter(jm, msg, cond)
 		})
-		if err != nil {
-			return nil, jmapserver.NewMethodError("unsupportedFilter", err.Error())
+		if ferr != nil {
+			return nil, "", jmapserver.NewMethodError("unsupportedFilter", ferr.Error())
 		}
 		if ok {
 			candidates = append(candidates, candidate{jm: jm, msg: msg})
 		}
 	}
 
-	sortProps := args.Sort
+	sortProps := sortSpec
 	if len(sortProps) == 0 {
 		desc := false
 		sortProps = []comparator{{Property: "receivedAt", IsAscending: &desc}}
@@ -329,9 +339,22 @@ func handleEmailQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any
 		return candidates[i].jm.ID < candidates[j].jm.ID
 	})
 
-	ids := make([]string, len(candidates))
+	ids = make([]string, len(candidates))
 	for i, c := range candidates {
 		ids[i] = c.jm.ID
+	}
+	return ids, emailSetState(allEmails), nil
+}
+
+func handleEmailQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any, error) {
+	var args emailQueryArgs
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, jmapserver.NewMethodError("invalidArguments", err.Error())
+	}
+
+	ids, state, err := emailFilteredSortedIDs(ctx, args.Filter, args.Sort)
+	if err != nil {
+		return nil, err
 	}
 
 	position, page, err := paginateIDs(ids, args.Position, args.Anchor, args.AnchorOffset, args.Limit)
@@ -342,7 +365,7 @@ func handleEmailQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any
 	_, storeErr := storeFromContext(ctx)
 	result := queryResult{
 		AccountID:           ctx.AccountID,
-		QueryState:          emailSetState(allEmails),
+		QueryState:          state,
 		CanCalculateChanges: storeErr == nil,
 		Position:            position,
 		IDs:                 page,
@@ -353,6 +376,22 @@ func handleEmailQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any
 		result.Total = &total
 	}
 	return result, nil
+}
+
+func handleEmailQueryChanges(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any, error) {
+	var args queryChangesArgs
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, jmapserver.NewMethodError("invalidArguments", err.Error())
+	}
+	if args.SinceQueryState == "" {
+		return nil, jmapserver.NewMethodError("invalidArguments", "sinceQueryState is required")
+	}
+
+	ids, state, err := emailFilteredSortedIDs(ctx, args.Filter, args.Sort)
+	if err != nil {
+		return nil, err
+	}
+	return computeQueryChanges(ctx, "email", args, state, ids)
 }
 
 func handleEmailChanges(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any, error) {

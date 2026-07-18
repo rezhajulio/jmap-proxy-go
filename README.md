@@ -8,11 +8,10 @@
 **jmap-proxy-go** exposes [JMAP](https://jmap.io/) (RFC 8620 core + RFC 8621
 mail) over a plain IMAP + SMTP backend that doesn't speak JMAP natively.
 
-Read, write, and send paths for Mail are implemented and covered by unit
-tests plus a differential-testing harness (see [Testing](#testing)) run
-against a real IMAP+SMTP backend, including a live end-to-end send test.
-Push/polish (SSE, incremental sync) is not yet implemented — see the
-[Roadmap](#roadmap).
+All four milestones — read, write, send, and push/polish — are implemented
+and covered by unit tests plus a differential-testing harness (see
+[Testing](#testing)) run against a real IMAP+SMTP backend, including a
+live end-to-end send test and a live-verified incremental-sync path.
 
 | Area | Status |
 |---|---|
@@ -20,7 +19,7 @@ Push/polish (SSE, incremental sync) is not yet implemented — see the
 | Mail read path (`Mailbox/*`, `Email/*`, `Thread/get`) | ✅ |
 | Mail write path (`Mailbox/set`, `Email/set`, `Email/import`, `Email/copy`, blob upload/download) | ✅ |
 | Send path (`Identity/get`, `EmailSubmission/get`/`set`/`changes`) | ✅ |
-| Push (SSE), `queryChanges`, `Quota/get`, CONDSTORE/QRESYNC incremental sync | ⬜ not started |
+| Push & polish (`GET /eventsource`, `*/queryChanges`, `Quota/get`, CONDSTORE incremental sync) | ✅ |
 
 **Scope: Mail only.** No Calendars, no Contacts, no CalDAV/CardDAV, no OAuth
 provider flows — one backend type, plain IMAP + SMTP with password auth.
@@ -85,10 +84,11 @@ cmd/
   jmap-proxy-go/     main binary
   difftest/          differential-testing CLI
 internal/
-  jmapserver/        HTTP + JSON-RPC dispatch, session, method-call batching, blobs
-  jmapmail/          Mailbox/Email/Thread method implementations
-  imapsync/          IMAP backend translation (go-imap-based)
-  store/             SQLite: account config, change log, blobs, mailbox-id mapping
+  jmapserver/        HTTP + JSON-RPC dispatch, session, method-call batching, blobs, SSE
+  jmapmail/          Mailbox/Email/Thread/Identity/EmailSubmission/Quota method implementations
+  imapsync/          IMAP backend translation (go-imap-based), CONDSTORE incremental fetch
+  smtpsync/          SMTP submission client
+  store/             SQLite: account config, change log, blobs, mailbox-id mapping, mailbox_sync cache
   credentials/       AES-256-GCM encryption at rest
 difftest/
   cases/             one JSON request per file, organized by method
@@ -112,8 +112,31 @@ A few decisions worth knowing about before relying on this:
   copy to another mailbox but can't remove the mailbox that defines the
   object's own id without breaking that id — that path is rejected rather
   than silently producing a stale id.
-- **No incremental IMAP sync yet**: most methods do a full account rescan.
-  Correct, not fast, at accounts with many thousands of messages.
+- **Incremental sync is CONDSTORE-based, not QRESYNC-based**: each mailbox
+  is cached locally (envelope metadata, not body content) keyed by
+  UIDVALIDITY; once warm, a re-scan uses `FETCH ... (CHANGEDSINCE
+  modseq)` to fetch only what actually changed, plus one cheap `UID
+  SEARCH` to detect expunges by set difference. Real QRESYNC would let the
+  server report exactly which UIDs vanished instead of that extra search,
+  but go-imap/v2's current client API doesn't cleanly expose enabling it
+  at SELECT time. A UIDVALIDITY change (mailbox recreated) invalidates the
+  cache wholesale rather than trying to reconcile it.
+- **`*/queryChanges` uses the RFC's conservative strategy**: there's no
+  persisted snapshot of a *previous query's ordering*, so every object
+  that changed since `sinceQueryState` is reported as `removed`, and
+  whichever of those are still (or newly) in the current result are also
+  reported as `added` at their current index — the fallback RFC 8620 §5.6
+  explicitly sanctions for servers in this position.
+- **State tokens are content hashes**, not monotonic counters, so the same
+  token can legitimately recur (e.g. a keyword is set then unset). The
+  change log this makes possible for `Foo/changes`/`Foo/queryChanges`
+  handles that by preferring the most recent matching transition and
+  detecting cycles rather than looping forever - see
+  `internal/store/changelog.go`.
+- **`GET /eventsource` polls, it doesn't subscribe to IMAP IDLE**: pushes a
+  `StateChange` event when a watched type's state changes, checked on a
+  fixed cadence, plus `ping` events at the requested interval. Functionally
+  push (RFC 8620 doesn't mandate a maximum latency) but not low-latency.
 - **One Identity per account, no delayed send**: `Identity` is synthesized
   from the account's own address (a bare IMAP+SMTP backend has no separate
   identity-management concept), and `EmailSubmission/set` sends
@@ -124,12 +147,12 @@ Inspired from  [jmapio/jmap-perl](https://github.com/jmapio/jmap-perl)
 
 ## Roadmap
 
-Pull requests welcome.
+Pull requests welcome. Ideas for what's next:
 
-- [ ] `GET /eventsource` (SSE push, RFC 8620 §7.3)
-- [ ] `*/queryChanges` for Mailbox and Email
-- [ ] `Quota/get` (live from IMAP `GETQUOTAROOT`)
-- [ ] CONDSTORE/QRESYNC-based incremental sync
+- [ ] True QRESYNC VANISHED support instead of the UID SEARCH fallback
+- [ ] Persist Email identity across a mailbox rename (see Design notes)
+- [ ] IMAP IDLE-backed push instead of polling for `GET /eventsource`
+- [ ] `EmailSubmission/set` delayed send (`sendAt` in the future)
 
 ## Contributing
 

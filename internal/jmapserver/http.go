@@ -22,6 +22,8 @@ type Server struct {
 	// Blobs backs the /upload and /download endpoints. Nil means those
 	// endpoints are unavailable (handlers not registered).
 	Blobs BlobBackend
+	// States backs the /eventsource endpoint. Nil means it's unavailable.
+	States StateProvider
 	// SessionState returns the current sessionState token for an account
 	// (RFC 8620 §2, changes whenever anything in the session object would
 	// change - e.g. a mailbox is added).

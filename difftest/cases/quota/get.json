@@ -1,0 +1,6 @@
+{
+  "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:quota"],
+  "methodCalls": [
+    ["Quota/get", {"ids": null}, "c1"]
+  ]
+}

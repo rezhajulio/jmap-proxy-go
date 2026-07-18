@@ -54,6 +54,17 @@ func RegisterEmailSubmissionMethods(r *jmapserver.Router) {
 	r.Handle("EmailSubmission/changes", handleEmailSubmissionChanges)
 }
 
+// ComputeSubmissionState returns the current EmailSubmission state token
+// for account, for use outside a jmapserver.CallContext (e.g. the SSE
+// endpoint's poll loop).
+func ComputeSubmissionState(s *store.Store, account string) (string, error) {
+	subs, err := s.ListSubmissions(context.Background(), account)
+	if err != nil {
+		return "", err
+	}
+	return submissionSetState(subs), nil
+}
+
 func submissionSetState(subs []store.Submission) string {
 	ids := make([]string, len(subs))
 	for i, s := range subs {

@@ -3,6 +3,7 @@ package imapsync
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"mime/quotedprintable"
 	"strings"
@@ -73,9 +74,37 @@ func HasAttachment(bs imap.BodyStructure) bool {
 	return has
 }
 
+// fetchBodyStructure fetches just BODYSTRUCTURE for one message.
+func (c *Conn) fetchBodyStructure(mailboxName string, uid uint32) (imap.BodyStructure, error) {
+	if err := c.selectReadOnly(mailboxName); err != nil {
+		return nil, err
+	}
+	set := imap.UIDSetNum(imap.UID(uid))
+	buffers, err := c.client.Fetch(set, &imap.FetchOptions{
+		BodyStructure: &imap.FetchItemBodyStructure{},
+	}).Collect()
+	if err != nil {
+		return nil, err
+	}
+	if len(buffers) == 0 || buffers[0].BodyStructure == nil {
+		return nil, fmt.Errorf("message %s uid %d: no BODYSTRUCTURE returned", mailboxName, uid)
+	}
+	return buffers[0].BodyStructure, nil
+}
+
 // FetchTextParts fetches and decodes the text/plain and text/html bodies
-// of one message.
+// of one message. bs may be nil (e.g. a message served from the
+// mailbox_sync cache, which doesn't store BodyStructure - see
+// internal/store/email_cache.go) - in that case BODYSTRUCTURE is fetched
+// fresh first.
 func (c *Conn) FetchTextParts(mailboxName string, uid uint32, bs imap.BodyStructure) (TextParts, error) {
+	if bs == nil {
+		fetched, err := c.fetchBodyStructure(mailboxName, uid)
+		if err != nil {
+			return TextParts{}, err
+		}
+		bs = fetched
+	}
 	textPart, htmlPart, hasAttachment := planBody(bs)
 	result := TextParts{HasAttachment: hasAttachment}
 	if textPart == nil && htmlPart == nil {

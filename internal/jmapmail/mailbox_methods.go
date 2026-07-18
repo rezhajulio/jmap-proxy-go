@@ -10,11 +10,12 @@ import (
 	"github.com/monperrus/jmap-proxy-go/internal/jmapserver"
 )
 
-// RegisterMailboxMethods wires up Mailbox/get, Mailbox/query, and
-// Mailbox/changes.
+// RegisterMailboxMethods wires up Mailbox/get, Mailbox/query,
+// Mailbox/queryChanges, Mailbox/changes, and Mailbox/set.
 func RegisterMailboxMethods(r *jmapserver.Router) {
 	r.Handle("Mailbox/get", handleMailboxGet)
 	r.Handle("Mailbox/query", handleMailboxQuery)
+	r.Handle("Mailbox/queryChanges", handleMailboxQueryChanges)
 	r.Handle("Mailbox/changes", handleMailboxChanges)
 	r.Handle("Mailbox/set", handleMailboxSet)
 }
@@ -161,34 +162,33 @@ func matchesMailboxFilter(mb Mailbox, cond map[string]any) (bool, error) {
 	return true, nil
 }
 
-func handleMailboxQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any, error) {
-	var args queryArgs
-	if err := json.Unmarshal(rawArgs, &args); err != nil {
-		return nil, jmapserver.NewMethodError("invalidArguments", err.Error())
-	}
-	for _, c := range args.Sort {
+// mailboxFilteredSortedIDs computes the current Mailbox/query result (ids
+// in order) for filter/sortSpec, plus the current Mailbox state. Shared by
+// Mailbox/query and Mailbox/queryChanges.
+func mailboxFilteredSortedIDs(ctx *jmapserver.CallContext, filter map[string]any, sortSpec []comparator) (ids []string, state string, err error) {
+	for _, c := range sortSpec {
 		if c.Property != "sortOrder" && c.Property != "name" {
-			return nil, jmapserver.NewMethodError("unsupportedSort", "Mailbox/query only supports sorting by sortOrder and name, got "+c.Property)
+			return nil, "", jmapserver.NewMethodError("unsupportedSort", "Mailbox/query only supports sorting by sortOrder and name, got "+c.Property)
 		}
 	}
 
 	mailboxes, byName, err := loadMailboxes(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	r, err := resolverFromContext(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	var jmapList []Mailbox
 	for _, mb := range mailboxes {
 		jm := fromIMAPMailbox(r, mb, byName)
-		ok, err := evalFilter(args.Filter, func(cond map[string]any) (bool, error) {
+		ok, ferr := evalFilter(filter, func(cond map[string]any) (bool, error) {
 			return matchesMailboxFilter(jm, cond)
 		})
-		if err != nil {
-			return nil, jmapserver.NewMethodError("unsupportedFilter", err.Error())
+		if ferr != nil {
+			return nil, "", jmapserver.NewMethodError("unsupportedFilter", ferr.Error())
 		}
 		if ok {
 			jmapList = append(jmapList, jm)
@@ -196,7 +196,7 @@ func handleMailboxQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (a
 	}
 
 	sort.SliceStable(jmapList, func(i, j int) bool {
-		for _, c := range args.Sort {
+		for _, c := range sortSpec {
 			var less, greater bool
 			switch c.Property {
 			case "sortOrder":
@@ -219,9 +219,22 @@ func handleMailboxQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (a
 		return jmapList[i].ID < jmapList[j].ID
 	})
 
-	ids := make([]string, len(jmapList))
+	ids = make([]string, len(jmapList))
 	for i, jm := range jmapList {
 		ids[i] = jm.ID
+	}
+	return ids, mailboxSetState(mailboxes), nil
+}
+
+func handleMailboxQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any, error) {
+	var args queryArgs
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, jmapserver.NewMethodError("invalidArguments", err.Error())
+	}
+
+	ids, state, err := mailboxFilteredSortedIDs(ctx, args.Filter, args.Sort)
+	if err != nil {
+		return nil, err
 	}
 
 	position, page, err := paginateIDs(ids, args.Position, args.Anchor, args.AnchorOffset, args.Limit)
@@ -232,7 +245,7 @@ func handleMailboxQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (a
 	_, storeErr := storeFromContext(ctx)
 	result := queryResult{
 		AccountID:           ctx.AccountID,
-		QueryState:          mailboxSetState(mailboxes),
+		QueryState:          state,
 		CanCalculateChanges: storeErr == nil,
 		Position:            position,
 		IDs:                 page,
@@ -243,6 +256,22 @@ func handleMailboxQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (a
 		result.Total = &total
 	}
 	return result, nil
+}
+
+func handleMailboxQueryChanges(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any, error) {
+	var args queryChangesArgs
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, jmapserver.NewMethodError("invalidArguments", err.Error())
+	}
+	if args.SinceQueryState == "" {
+		return nil, jmapserver.NewMethodError("invalidArguments", "sinceQueryState is required")
+	}
+
+	ids, state, err := mailboxFilteredSortedIDs(ctx, args.Filter, args.Sort)
+	if err != nil {
+		return nil, err
+	}
+	return computeQueryChanges(ctx, "mailbox", args, state, ids)
 }
 
 type changesArgs struct {

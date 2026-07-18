@@ -28,6 +28,7 @@ const (
 	CapCore       = "urn:ietf:params:jmap:core"
 	CapMail       = "urn:ietf:params:jmap:mail"
 	CapSubmission = "urn:ietf:params:jmap:submission"
+	CapQuota      = "urn:ietf:params:jmap:quota"
 )
 
 // SubmissionCapability is the value advertised for
@@ -71,6 +72,7 @@ func BuildSession(baseURL, username, state string) Session {
 				MaxDelayedSend:       0,
 				SubmissionExtensions: map[string]any{},
 			},
+			CapQuota: map[string]any{},
 		},
 		Accounts: map[string]Account{
 			accountID: {
@@ -80,12 +82,14 @@ func BuildSession(baseURL, username, state string) Session {
 				AccountCapabilities: map[string]any{
 					CapMail:       map[string]any{},
 					CapSubmission: map[string]any{},
+					CapQuota:      map[string]any{},
 				},
 			},
 		},
 		PrimaryAccounts: map[string]string{
 			CapMail:       accountID,
 			CapSubmission: accountID,
+			CapQuota:      accountID,
 		},
 		Username:       username,
 		APIURL:         baseURL + "/jmap",

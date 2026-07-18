@@ -123,6 +123,7 @@ func cmdServe(args []string) {
 	jmapmail.RegisterEmailMethods(router)
 	jmapmail.RegisterIdentityMethods(router)
 	jmapmail.RegisterEmailSubmissionMethods(router)
+	jmapmail.RegisterQuotaMethods(router)
 
 	srv := &jmapserver.Server{
 		Router:  router,
@@ -143,6 +144,7 @@ func cmdServe(args []string) {
 				return backend.connect(ctx, accountID)
 			},
 		},
+		States: &stateBackend{store: db, backend: backend},
 	}
 
 	mux := http.NewServeMux()
@@ -151,6 +153,7 @@ func cmdServe(args []string) {
 	mux.HandleFunc("/jmap", srv.JMAPHandler())
 	mux.HandleFunc("POST /upload/{accountId}", srv.UploadHandler(50_000_000))
 	mux.HandleFunc("GET /download/{accountId}/{blobId}/{name}", srv.DownloadHandler())
+	mux.HandleFunc("GET /eventsource", srv.EventSourceHandler())
 
 	log.Printf("listening on %s (base url %s)", *addr, *baseURL)
 	log.Fatal(http.ListenAndServe(*addr, mux))
@@ -233,6 +236,64 @@ func (b *smtpBackend) Send(ctx context.Context, accountID, mailFrom string, rcpt
 		return fmt.Errorf("decrypt password: %w", err)
 	}
 	return smtpsync.Send(acct.SMTPHost, acct.SMTPPort, smtpsync.Security(acct.SMTPSecurity), acct.LoginUser, password, mailFrom, rcptTo, raw)
+}
+
+// stateBackend implements jmapserver.StateProvider for GET /eventsource.
+// Each poll opens and closes its own IMAP connection (see imapBackend.connect)
+// rather than holding one open for the lifetime of the SSE stream.
+type stateBackend struct {
+	store   *store.Store
+	backend *imapBackend
+}
+
+func (b *stateBackend) AccountStates(ctx context.Context, accountID string, types []string) (map[string]string, error) {
+	want := func(t string) bool {
+		for _, x := range types {
+			if x == "*" || x == t {
+				return true
+			}
+		}
+		return false
+	}
+
+	result := map[string]string{}
+	if want("EmailSubmission") {
+		state, err := jmapmail.ComputeSubmissionState(b.store, accountID)
+		if err != nil {
+			return nil, fmt.Errorf("compute EmailSubmission state: %w", err)
+		}
+		result["EmailSubmission"] = state
+	}
+	if !want("Mailbox") && !want("Email") && !want("Thread") {
+		return result, nil
+	}
+
+	conn, err := b.backend.connect(ctx, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("connect to IMAP backend: %w", err)
+	}
+	defer conn.Close()
+
+	if want("Mailbox") {
+		state, err := jmapmail.ComputeState(conn)
+		if err != nil {
+			return nil, fmt.Errorf("compute Mailbox state: %w", err)
+		}
+		result["Mailbox"] = state
+	}
+	if want("Email") || want("Thread") {
+		state, err := jmapmail.ComputeEmailState(conn)
+		if err != nil {
+			return nil, fmt.Errorf("compute Email state: %w", err)
+		}
+		if want("Email") {
+			result["Email"] = state
+		}
+		if want("Thread") {
+			result["Thread"] = state
+		}
+	}
+	return result, nil
 }
 
 func cmdAccount(args []string) {

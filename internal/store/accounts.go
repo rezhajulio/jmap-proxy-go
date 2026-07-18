@@ -84,6 +84,15 @@ CREATE TABLE IF NOT EXISTS submissions (
 	undo_status TEXT NOT NULL,
 	created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	PRIMARY KEY (account, id)
+);
+CREATE TABLE IF NOT EXISTS mailbox_sync (
+	account       TEXT NOT NULL,
+	mailbox_name  TEXT NOT NULL,
+	uidvalidity   INTEGER NOT NULL,
+	highestmodseq INTEGER NOT NULL,
+	emails        TEXT NOT NULL,
+	updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (account, mailbox_name)
 );`)
 	return err
 }

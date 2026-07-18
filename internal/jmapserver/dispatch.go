@@ -120,6 +120,7 @@ func NewRouter() *Router {
 			CapCore:       true,
 			CapMail:       true,
 			CapSubmission: true,
+			CapQuota:      true,
 		},
 	}
 }

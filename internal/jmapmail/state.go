@@ -9,6 +9,17 @@ import (
 	"github.com/monperrus/jmap-proxy-go/internal/imapsync"
 )
 
+// ComputeEmailState returns the current Email/Thread state token for
+// conn's account, for use outside a jmapserver.CallContext (e.g. the SSE
+// endpoint's poll loop).
+func ComputeEmailState(conn *imapsync.Conn) (string, error) {
+	emails, _, err := loadAllEmailsWithConn(conn)
+	if err != nil {
+		return "", err
+	}
+	return emailSetState(emails), nil
+}
+
 // emailSetState is a deterministic hash of the current account-wide
 // message set, used as Email/get's "state", Email/query's "queryState",
 // Thread/get's implicit state, and Email/changes' comparison point. See

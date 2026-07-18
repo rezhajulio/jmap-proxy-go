@@ -7,7 +7,10 @@ import (
 )
 
 // Email is one IMAP message: cheap-to-fetch metadata (envelope, flags,
-// size, body structure) without decoded body content.
+// size, body structure) without decoded body content. HasAttachment is
+// precomputed from BodyStructure at fetch time so callers (and the
+// mailbox_sync cache, which doesn't store BodyStructure - see
+// internal/store/email_cache.go) don't need to re-derive it.
 type Email struct {
 	MailboxName   string
 	UID           uint32
@@ -16,6 +19,7 @@ type Email struct {
 	Size          uint32
 	Envelope      *imap.Envelope
 	BodyStructure imap.BodyStructure
+	HasAttachment bool
 }
 
 // selectReadOnly SELECTs (via EXAMINE semantics) a mailbox without side
@@ -81,6 +85,7 @@ func (c *Conn) FetchEnvelopes(mailboxName string, uids []uint32) ([]Email, error
 			Size:          uint32(b.RFC822Size),
 			Envelope:      b.Envelope,
 			BodyStructure: b.BodyStructure,
+			HasAttachment: HasAttachment(b.BodyStructure),
 		}
 	}
 	return emails, nil
