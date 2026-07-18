@@ -40,9 +40,9 @@ type MyRights struct {
 // fromIMAPMailbox converts one synced IMAP mailbox into its JMAP
 // representation. byName is the full set of mailboxes in the account,
 // needed to resolve a parent name into a parent id.
-func fromIMAPMailbox(mb imapsync.Mailbox, byName map[string]imapsync.Mailbox) Mailbox {
+func fromIMAPMailbox(r *idResolver, mb imapsync.Mailbox, byName map[string]imapsync.Mailbox) Mailbox {
 	out := Mailbox{
-		ID:           encodeID(mb.Name),
+		ID:           r.mailboxID(mb.Name),
 		Name:         leafDisplayName(mb),
 		SortOrder:    mb.SortOrder,
 		TotalEmails:  mb.TotalEmails,
@@ -71,7 +71,7 @@ func fromIMAPMailbox(mb imapsync.Mailbox, byName map[string]imapsync.Mailbox) Ma
 	}
 	if mb.ParentName != "" {
 		if _, ok := byName[mb.ParentName]; ok {
-			id := encodeID(mb.ParentName)
+			id := r.mailboxID(mb.ParentName)
 			out.ParentID = &id
 		}
 	}

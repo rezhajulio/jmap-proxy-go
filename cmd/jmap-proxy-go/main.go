@@ -134,12 +134,20 @@ func cmdServe(args []string) {
 			return state
 		},
 		PrepareContext: backend.prepareContext,
+		Blobs: &jmapmail.BlobBackend{
+			Store: db,
+			Connect: func(ctx context.Context, accountID string) (*imapsync.Conn, error) {
+				return backend.connect(ctx, accountID)
+			},
+		},
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/jmap", srv.WellKnownHandler())
 	mux.HandleFunc("/session", srv.SessionHandler())
 	mux.HandleFunc("/jmap", srv.JMAPHandler())
+	mux.HandleFunc("POST /upload/{accountId}", srv.UploadHandler(50_000_000))
+	mux.HandleFunc("GET /download/{accountId}/{blobId}/{name}", srv.DownloadHandler())
 
 	log.Printf("listening on %s (base url %s)", *addr, *baseURL)
 	log.Fatal(http.ListenAndServe(*addr, mux))
@@ -192,6 +200,7 @@ func (b *imapBackend) prepareContext(ctx *jmapserver.CallContext) (func(), error
 		return nil, fmt.Errorf("connect to IMAP backend: %w", err)
 	}
 	jmapmail.WithConn(ctx.Values, conn)
+	jmapmail.WithStore(ctx.Values, b.store)
 	return func() { conn.Close() }, nil
 }
 

@@ -2,6 +2,7 @@ package jmapserver
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -19,7 +20,7 @@ func TestDispatchEcho(t *testing.T) {
 		t.Fatalf("unexpected validation error: %+v", p)
 	}
 
-	responses := r.Dispatch(&CallContext{AccountID: "a"}, req)
+	responses, _ := r.Dispatch(&CallContext{AccountID: "a"}, req)
 	if len(responses) != 1 {
 		t.Fatalf("expected 1 response, got %d", len(responses))
 	}
@@ -43,7 +44,7 @@ func TestDispatchUnknownMethod(t *testing.T) {
 			{Name: "Bogus/method", Args: json.RawMessage(`{}`), ID: "c1"},
 		},
 	}
-	responses := r.Dispatch(&CallContext{}, req)
+	responses, _ := r.Dispatch(&CallContext{}, req)
 	assertMethodError(t, responses[0], "unknownMethod")
 }
 
@@ -87,7 +88,7 @@ func TestResultReference(t *testing.T) {
 			{Name: "Test/get", Args: json.RawMessage(`{"#ids":{"resultOf":"c1","name":"Test/list","path":"/ids"}}`), ID: "c2"},
 		},
 	}
-	responses := r.Dispatch(&CallContext{}, req)
+	responses, _ := r.Dispatch(&CallContext{}, req)
 	if len(responses) != 2 {
 		t.Fatalf("expected 2 responses, got %d", len(responses))
 	}
@@ -108,6 +109,66 @@ func TestResultReference(t *testing.T) {
 	}
 }
 
+func TestCreationIDSubstitution(t *testing.T) {
+	r := NewRouter()
+	r.Handle("Foo/set", func(ctx *CallContext, args json.RawMessage) (any, error) {
+		return map[string]any{"created": map[string]any{"c1": map[string]any{"id": "server-assigned-id"}}}, nil
+	})
+	r.Handle("Bar/set", func(ctx *CallContext, args json.RawMessage) (any, error) {
+		var parsed struct {
+			FooID string `json:"fooId"`
+		}
+		if err := json.Unmarshal(args, &parsed); err != nil {
+			return nil, err
+		}
+		return map[string]any{"received": parsed.FooID}, nil
+	})
+
+	req := &Request{
+		Using: []string{CapCore},
+		MethodCalls: []MethodCall{
+			{Name: "Foo/set", Args: json.RawMessage(`{}`), ID: "call1"},
+			{Name: "Bar/set", Args: json.RawMessage(`{"fooId":"#c1"}`), ID: "call2"},
+		},
+	}
+	responses, createdIDs := r.Dispatch(&CallContext{}, req)
+
+	if createdIDs["c1"] != "server-assigned-id" {
+		t.Fatalf("expected createdIds to include c1 -> server-assigned-id, got %v", createdIDs)
+	}
+
+	var got struct {
+		Received string `json:"received"`
+	}
+	if err := json.Unmarshal(responses[1].Args, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Received != "server-assigned-id" {
+		t.Fatalf("expected #c1 substituted with server-assigned-id, got %q", got.Received)
+	}
+}
+
+func TestCreationIDSubstitutionUnknownLeftAsIs(t *testing.T) {
+	r := NewRouter()
+	r.Handle("Bar/set", func(ctx *CallContext, args json.RawMessage) (any, error) {
+		return map[string]any{"echo": string(args)}, nil
+	})
+	req := &Request{
+		Using:       []string{CapCore},
+		MethodCalls: []MethodCall{{Name: "Bar/set", Args: json.RawMessage(`{"fooId":"#unknown"}`), ID: "c1"}},
+	}
+	responses, _ := r.Dispatch(&CallContext{}, req)
+	var got struct {
+		Echo string `json:"echo"`
+	}
+	if err := json.Unmarshal(responses[0].Args, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.Echo, "#unknown") {
+		t.Fatalf("expected unknown creationId left as-is, got %q", got.Echo)
+	}
+}
+
 func TestResultReferenceMissingSource(t *testing.T) {
 	r := NewRouter()
 	r.Handle("Test/get", func(ctx *CallContext, args json.RawMessage) (any, error) {
@@ -119,7 +180,7 @@ func TestResultReferenceMissingSource(t *testing.T) {
 			{Name: "Test/get", Args: json.RawMessage(`{"#ids":{"resultOf":"nope","name":"Test/list","path":"/ids"}}`), ID: "c1"},
 		},
 	}
-	responses := r.Dispatch(&CallContext{}, req)
+	responses, _ := r.Dispatch(&CallContext{}, req)
 	assertMethodError(t, responses[0], "invalidResultReference")
 }
 
@@ -132,7 +193,7 @@ func TestMethodHandlerError(t *testing.T) {
 		Using:       []string{CapCore},
 		MethodCalls: []MethodCall{{Name: "Test/fail", Args: json.RawMessage(`{}`), ID: "c1"}},
 	}
-	responses := r.Dispatch(&CallContext{}, req)
+	responses, _ := r.Dispatch(&CallContext{}, req)
 	assertMethodError(t, responses[0], "invalidArguments")
 }
 

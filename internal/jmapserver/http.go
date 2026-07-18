@@ -19,6 +19,9 @@ type Server struct {
 	Router  *Router
 	Auth    Authenticator
 	BaseURL string
+	// Blobs backs the /upload and /download endpoints. Nil means those
+	// endpoints are unavailable (handlers not registered).
+	Blobs BlobBackend
 	// SessionState returns the current sessionState token for an account
 	// (RFC 8620 §2, changes whenever anything in the session object would
 	// change - e.g. a mailbox is added).
@@ -80,11 +83,11 @@ func (s *Server) JMAPHandler() http.HandlerFunc {
 				return
 			}
 		}
-		responses := s.Router.Dispatch(ctx, &req)
+		responses, createdIDs := s.Router.Dispatch(ctx, &req)
 
 		resp := Response{
 			MethodResponses: responses,
-			CreatedIDs:      req.CreatedIDs,
+			CreatedIDs:      createdIDs,
 			SessionState:    s.SessionState(username),
 		}
 		w.Header().Set("Content-Type", "application/json")

@@ -5,17 +5,28 @@ import (
 
 	"github.com/monperrus/jmap-proxy-go/internal/imapsync"
 	"github.com/monperrus/jmap-proxy-go/internal/jmapserver"
+	"github.com/monperrus/jmap-proxy-go/internal/store"
 )
 
-// connKey is the jmapserver.CallContext.Values key under which
-// Server.PrepareContext (see cmd/jmap-proxy-go) stashes the request's IMAP
-// connection.
-const connKey = "imapConn"
+// connKey and storeKey are the jmapserver.CallContext.Values keys under
+// which Server.PrepareContext (see cmd/jmap-proxy-go) stashes the
+// request's IMAP connection and change-log store.
+const (
+	connKey  = "imapConn"
+	storeKey = "store"
+)
 
 // WithConn returns a jmapserver.CallContext.Values entry for conn. Callers
 // wire this up in their Server.PrepareContext implementation.
 func WithConn(values map[string]any, conn *imapsync.Conn) {
 	values[connKey] = conn
+}
+
+// WithStore attaches the change-log/blob store. Optional: handlers that
+// use it (Foo/changes, blob upload/download) degrade to
+// cannotCalculateChanges / an error if it's absent.
+func WithStore(values map[string]any, s *store.Store) {
+	values[storeKey] = s
 }
 
 func connFromContext(ctx *jmapserver.CallContext) (*imapsync.Conn, error) {
@@ -24,4 +35,12 @@ func connFromContext(ctx *jmapserver.CallContext) (*imapsync.Conn, error) {
 		return nil, errors.New("no IMAP connection attached to this request")
 	}
 	return conn, nil
+}
+
+func storeFromContext(ctx *jmapserver.CallContext) (*store.Store, error) {
+	s, ok := ctx.Values[storeKey].(*store.Store)
+	if !ok || s == nil {
+		return nil, errors.New("no store attached to this request")
+	}
+	return s, nil
 }

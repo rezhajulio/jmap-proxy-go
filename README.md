@@ -150,10 +150,14 @@ suite against `jmap.gakoy.com` for that method's case files.
       walk - see `internal/jmapmail/thread.go`)
 
 ### Milestone 2 — write path
-- [ ] `Mailbox/set` (create/update/destroy, `onDestroyRemoveEmails`)
-- [ ] `Email/set` (keyword patch, mailboxIds patch, destroy)
-- [ ] `Email/import`, blob upload/download (`/upload`, `/raw`) — **with auth**, unlike jmap-perl's flagged gap
-- [ ] `Email/copy`
+- [x] `Mailbox/set` (create/update/destroy, `onDestroyRemoveEmails`)
+- [x] `Email/set` (keyword patch, mailboxIds patch limited to adding extra
+      mailboxes - see difftest/known-differences.md - and destroy)
+- [x] `Email/import`, blob upload/download (`/upload`, `/download`) — **with
+      auth**, unlike jmap-perl's flagged gap. (No separate `/raw` endpoint:
+      `/download/{accountId}/{blobId}/{name}` already serves an existing
+      Email's raw RFC 5322 content when `blobId` is that Email's own id.)
+- [x] `Email/copy`
 
 ### Milestone 3 — send path
 - [ ] `Identity/get`

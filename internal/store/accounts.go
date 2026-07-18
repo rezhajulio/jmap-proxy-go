@@ -42,7 +42,36 @@ CREATE TABLE IF NOT EXISTS accounts (
 	smtp_port           INTEGER NOT NULL,
 	smtp_security       TEXT NOT NULL,
 	encrypted_password  TEXT NOT NULL
-);`)
+);
+CREATE TABLE IF NOT EXISTS state_transitions (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	account       TEXT NOT NULL,
+	entity        TEXT NOT NULL,
+	from_state    TEXT NOT NULL,
+	to_state      TEXT NOT NULL,
+	created_ids   TEXT NOT NULL,
+	updated_ids   TEXT NOT NULL,
+	destroyed_ids TEXT NOT NULL,
+	created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS state_transitions_lookup
+	ON state_transitions (account, entity, from_state);
+CREATE TABLE IF NOT EXISTS blobs (
+	blob_id    TEXT NOT NULL,
+	account    TEXT NOT NULL,
+	content    BLOB NOT NULL,
+	size       INTEGER NOT NULL,
+	type       TEXT NOT NULL,
+	created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (account, blob_id)
+);
+CREATE TABLE IF NOT EXISTS mailbox_ids (
+	account TEXT NOT NULL,
+	id      TEXT NOT NULL,
+	name    TEXT NOT NULL,
+	PRIMARY KEY (account, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS mailbox_ids_name ON mailbox_ids (account, name);`)
 	return err
 }
 

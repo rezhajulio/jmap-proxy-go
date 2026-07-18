@@ -41,7 +41,7 @@ required cross-server value. jmap-perl's scheme (e.g. Sent and Trash both
 drafts=10, sent=20, junk=30, trash=40, archive=50, other=1000). Both are
 RFC-conformant; literal value parity isn't a correctness requirement.
 
-## `mailbox/query_sorted.json`, `email/query_get_thread.json`: reference echoes request args in the `Foo/query` response
+## `mailbox/query_sorted.json`, `email/query_get_thread.json`, `mutating/mailbox_create_destroy.json`: reference echoes request args in the `Foo/query` response
 
 `jmap-perl`'s `Mailbox/query`/`Email/query` responses include the
 request's `filter`, `sort`, and (for Email) `collapseThreads` arguments
@@ -92,3 +92,27 @@ previously-unseen member differs, most likely from sub-second timestamp
 precision or a References-chain-based ordering rule on jmap-perl's side
 rather than pure `receivedAt` sort. Not chased further given RFC 8621 §3
 doesn't mandate tie-breaking behavior.
+
+## Milestone 2: Email ids are not stable across a Mailbox rename
+
+Fixed for Mailbox ids: `internal/store/mailbox_ids.go` persists a stable
+id per IMAP mailbox name, minted on first sight and carried forward across
+`Mailbox/set` renames (`RenameMailboxID`) - found via this milestone's own
+write-path verification script, which renamed a freshly created test
+mailbox and discovered `Mailbox/get` could no longer find it by its
+original id (a real RFC 8620 §1.2 id-immutability violation, not merely a
+known-difference).
+
+Not fixed for Email ids: an Email's id and blobId are still
+`encodeEmailID(mailboxName, uid)` (see `internal/jmapmail/email.go`) -
+literally embedding the IMAP mailbox name, not the stable mailbox id. A
+`Mailbox/set` rename therefore still silently invalidates every Email id
+in that mailbox. Fixing this properly means keying Email identity off the
+stable mailbox id (or a persistent per-message identity independent of
+mailbox+UID entirely, which is what a real Message-ID-indexed local cache -
+already flagged as future work throughout this package - would provide).
+Documented rather than fixed now: mailbox renames are far less frequent
+than email reads/writes, and the fix touches every call site that
+threads a mailbox name through IMAP operations (`FetchEnvelopes`,
+`AppendMessage`, `CopyMessage`, `ExpungeMessage`, `FetchTextParts`,
+`FetchRaw`), not just id encoding.

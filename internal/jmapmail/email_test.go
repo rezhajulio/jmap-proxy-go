@@ -10,6 +10,7 @@ import (
 )
 
 func TestFromIMAPEmailBasicFields(t *testing.T) {
+	r := testResolver(t)
 	msg := imapsync.Email{
 		MailboxName:  "INBOX",
 		UID:          42,
@@ -22,12 +23,12 @@ func TestFromIMAPEmailBasicFields(t *testing.T) {
 			From:      []imap.Address{{Name: "Alice", Mailbox: "alice", Host: "example.com"}},
 		},
 	}
-	jm := fromIMAPEmail(msg, "thread1", nil)
+	jm := fromIMAPEmail(r, msg, "thread1", nil)
 
 	if jm.ID != encodeEmailID("INBOX", 42) {
 		t.Fatalf("unexpected id: %s", jm.ID)
 	}
-	if !jm.MailboxIDs[encodeID("INBOX")] {
+	if !jm.MailboxIDs[r.mailboxID("INBOX")] {
 		t.Fatalf("expected mailboxIds to include INBOX: %+v", jm.MailboxIDs)
 	}
 	if !jm.Keywords["$seen"] || !jm.Keywords["$flagged"] {
@@ -45,9 +46,10 @@ func TestFromIMAPEmailBasicFields(t *testing.T) {
 }
 
 func TestFromIMAPEmailWithBody(t *testing.T) {
+	r := testResolver(t)
 	msg := imapsync.Email{MailboxName: "INBOX", UID: 1, Envelope: &imap.Envelope{}}
 	text := &imapsync.TextParts{Text: "hello world", HasAttachment: true}
-	jm := fromIMAPEmail(msg, "thread1", text)
+	jm := fromIMAPEmail(r, msg, "thread1", text)
 
 	if !jm.HasAttachment {
 		t.Fatal("expected hasAttachment true")
@@ -90,9 +92,10 @@ func TestStripHTMLTags(t *testing.T) {
 }
 
 func TestFromIMAPEmailHTMLOnlyPreviewHasNoMarkup(t *testing.T) {
+	r := testResolver(t)
 	msg := imapsync.Email{MailboxName: "INBOX", UID: 1, Envelope: &imap.Envelope{}}
 	text := &imapsync.TextParts{HTML: `<div dir="auto"></div>`}
-	jm := fromIMAPEmail(msg, "thread1", text)
+	jm := fromIMAPEmail(r, msg, "thread1", text)
 	if strings.Contains(jm.Preview, "<") {
 		t.Fatalf("preview must not contain raw HTML markup, got %q", jm.Preview)
 	}

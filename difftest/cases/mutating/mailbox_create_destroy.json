@@ -1,0 +1,8 @@
+{
+  "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+  "methodCalls": [
+    ["Mailbox/set", {"create": {"c1": {"name": "jmap-proxy-go-difftest-mutating-mailbox"}}}, "create1"],
+    ["Mailbox/query", {"filter": {"name": "jmap-proxy-go-difftest-mutating-mailbox"}}, "query1"],
+    ["Mailbox/set", {"#destroy": {"resultOf": "query1", "name": "Mailbox/query", "path": "/ids"}, "onDestroyRemoveEmails": true}, "destroy1"]
+  ]
+}

@@ -16,12 +16,15 @@ import (
 // rejected once the account has more objects than this.
 const maxObjectsInGet = 500
 
-// RegisterEmailMethods wires up Email/get, Email/query, Email/changes, and
-// Thread/get.
+// RegisterEmailMethods wires up Email/get, Email/query, Email/changes,
+// Email/set, Email/import, and Thread/get.
 func RegisterEmailMethods(r *jmapserver.Router) {
 	r.Handle("Email/get", handleEmailGet)
 	r.Handle("Email/query", handleEmailQuery)
 	r.Handle("Email/changes", handleEmailChanges)
+	r.Handle("Email/set", handleEmailSet)
+	r.Handle("Email/import", handleEmailImport)
+	r.Handle("Email/copy", handleEmailCopy)
 	r.Handle("Thread/get", handleThreadGet)
 }
 
@@ -64,6 +67,10 @@ func handleEmailGet(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any, 
 	}
 
 	conn, err := connFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := resolverFromContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +120,7 @@ func handleEmailGet(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any, 
 		if msg.Envelope != nil {
 			messageID = msg.Envelope.MessageID
 		}
-		jm := fromIMAPEmail(msg, threadIDFor(graph, messageID, id), &text)
+		jm := fromIMAPEmail(r, msg, threadIDFor(graph, messageID, id), &text)
 		filtered, err := applyProperties(jm, args.Properties)
 		if err != nil {
 			return nil, err
@@ -254,6 +261,10 @@ func handleEmailQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
+	resolver, err := resolverFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
 	graph := buildThreadGraph(allEmails)
 
 	type candidate struct {
@@ -267,7 +278,7 @@ func handleEmailQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any
 			messageID = msg.Envelope.MessageID
 		}
 		id := encodeEmailID(msg.MailboxName, msg.UID)
-		jm := fromIMAPEmail(msg, threadIDFor(graph, messageID, id), nil)
+		jm := fromIMAPEmail(resolver, msg, threadIDFor(graph, messageID, id), nil)
 		ok, err := evalFilter(args.Filter, func(cond map[string]any) (bool, error) {
 			return matchesEmailFilter(jm, msg, cond)
 		})
@@ -328,10 +339,11 @@ func handleEmailQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any
 		return nil, err
 	}
 
+	_, storeErr := storeFromContext(ctx)
 	result := queryResult{
 		AccountID:           ctx.AccountID,
 		QueryState:          emailSetState(allEmails),
-		CanCalculateChanges: false,
+		CanCalculateChanges: storeErr == nil,
 		Position:            position,
 		IDs:                 page,
 		Limit:               args.Limit,
@@ -359,7 +371,7 @@ func handleEmailChanges(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (a
 	current := emailSetState(allEmails)
 
 	if args.SinceState != current {
-		return nil, jmapserver.NewMethodError("cannotCalculateChanges", "no change history available for this sinceState")
+		return handleChangesFromLog(ctx, args, current, "email")
 	}
 
 	return changesResult{

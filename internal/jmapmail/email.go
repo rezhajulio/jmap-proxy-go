@@ -1,6 +1,7 @@
 package jmapmail
 
 import (
+	"fmt"
 	"html"
 	"regexp"
 	"strconv"
@@ -66,6 +67,22 @@ const previewMaxLen = 256
 // a message across multiple mailboxes, so each IMAP copy is its own Email.
 func encodeEmailID(mailboxName string, uid uint32) string {
 	return encodeID(mailboxName + "\x00" + strconv.FormatUint(uint64(uid), 10))
+}
+
+func decodeEmailID(id string) (mailboxName string, uid uint32, err error) {
+	decoded, err := decodeID(id)
+	if err != nil {
+		return "", 0, err
+	}
+	idx := strings.LastIndexByte(decoded, 0)
+	if idx < 0 {
+		return "", 0, fmt.Errorf("malformed Email id %q", id)
+	}
+	n, err := strconv.ParseUint(decoded[idx+1:], 10, 32)
+	if err != nil {
+		return "", 0, fmt.Errorf("malformed Email id %q: %w", id, err)
+	}
+	return decoded[:idx], uint32(n), nil
 }
 
 func keywordsFromFlags(flags []imap.Flag) map[string]bool {
@@ -138,12 +155,12 @@ func truncatePreview(s string) string {
 // only populated when the caller fetched body content (Email/get); a nil
 // text means textBody/htmlBody/bodyValues/preview are omitted, matching
 // callers (e.g. Email/query) that only need metadata.
-func fromIMAPEmail(msg imapsync.Email, threadID string, text *imapsync.TextParts) Email {
+func fromIMAPEmail(r *idResolver, msg imapsync.Email, threadID string, text *imapsync.TextParts) Email {
 	e := Email{
 		ID:         encodeEmailID(msg.MailboxName, msg.UID),
 		BlobID:     encodeEmailID(msg.MailboxName, msg.UID),
 		ThreadID:   threadID,
-		MailboxIDs: map[string]bool{encodeID(msg.MailboxName): true},
+		MailboxIDs: map[string]bool{r.mailboxID(msg.MailboxName): true},
 		Keywords:   keywordsFromFlags(msg.Flags),
 		Size:       msg.Size,
 		ReceivedAt: msg.InternalDate.UTC().Format(time.RFC3339),

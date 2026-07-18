@@ -25,6 +25,10 @@ var idKeys = map[string]bool{
 	"mailboxIds":   true,
 	"ids":          true,
 	"emailIds":     true,
+	"destroyed":    true, // Foo/set response: array of destroyed ids
+	"updated":      true, // Foo/set response: map of updated id -> patch|null
+	"notUpdated":   true, // Foo/set response: map of id -> SetError
+	"notDestroyed": true, // Foo/set response: map of id -> SetError
 }
 
 // stateKeys are JMAP state tokens - opaque and server-specific, with no
@@ -33,15 +37,18 @@ var stateKeys = map[string]bool{
 	"state":        true,
 	"queryState":   true,
 	"sessionState": true,
+	"oldState":     true, // Foo/set, Foo/changes
+	"newState":     true, // Foo/set, Foo/changes
 }
 
 // timestampKeys hold RFC 3339 timestamps that are compared for parseability
-// and skew tolerance rather than literal equality.
+// and skew tolerance rather than literal equality. Note: "created" and
+// "updated" are NOT here even though they sound date-ish - those names are
+// taken by Foo/set's response maps (creationId/id -> object), which are
+// never timestamps in JMAP Mail.
 var timestampKeys = map[string]bool{
 	"receivedAt": true,
 	"sentAt":     true,
-	"updated":    true,
-	"created":    true,
 }
 
 // messageIDKeys hold RFC 5322 Message-ID values (or lists thereof) whose

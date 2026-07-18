@@ -14,6 +14,50 @@ func decode(t *testing.T, s string) any {
 	return v
 }
 
+func TestDiffOldNewStateTreatedAsOpaque(t *testing.T) {
+	ref := decode(t, `{"oldState":"7","newState":"8"}`)
+	cand := decode(t, `{"oldState":"abc123","newState":"xyz789"}`)
+	if diffs := Diff("t", ref, cand); len(diffs) != 0 {
+		t.Fatalf("expected no diffs (oldState/newState are opaque), got %v", diffs)
+	}
+}
+
+func TestDiffCreatedIDsValuesTreatedAsOpaque(t *testing.T) {
+	ref := decode(t, `{"createdIds":{"c1":"ref-id-1"}}`)
+	cand := decode(t, `{"createdIds":{"c1":"cand-id-1"}}`)
+	if diffs := Diff("t", ref, cand); len(diffs) != 0 {
+		t.Fatalf("expected no diffs (createdIds values are opaque), got %v", diffs)
+	}
+}
+
+func TestDiffCreatedIDsKeysMustMatchLiterally(t *testing.T) {
+	ref := decode(t, `{"createdIds":{"c1":"ref-id-1"}}`)
+	cand := decode(t, `{"createdIds":{"c2":"cand-id-1"}}`)
+	if diffs := Diff("t", ref, cand); len(diffs) == 0 {
+		t.Fatal("expected a diff: creationId keys are client-chosen and must match literally")
+	}
+}
+
+func TestDiffDestroyedTreatedAsOpaqueIDArray(t *testing.T) {
+	ref := decode(t, `{"list":[{"id":"ref-M1"}],"destroyed":["ref-M1"]}`)
+	cand := decode(t, `{"list":[{"id":"cand-M1"}],"destroyed":["cand-M1"]}`)
+	if diffs := Diff("t", ref, cand); len(diffs) != 0 {
+		t.Fatalf("expected no diffs (destroyed ids are opaque), got %v", diffs)
+	}
+}
+
+// TestDiffFooSetCreatedUpdatedAreNotTimestamps guards against a real bug:
+// Foo/set responses use "created"/"updated" for id->object maps, which
+// must never be treated as RFC 3339 timestamp fields even though the
+// names sound date-ish.
+func TestDiffFooSetCreatedUpdatedAreNotTimestamps(t *testing.T) {
+	ref := decode(t, `{"created":{"c1":{"id":"ref-1"}},"updated":{"ref-2":null}}`)
+	cand := decode(t, `{"created":{"c1":{"id":"cand-1"}},"updated":{"cand-2":null}}`)
+	if diffs := Diff("t", ref, cand); len(diffs) != 0 {
+		t.Fatalf("expected no diffs, got %v", diffs)
+	}
+}
+
 func TestDiffIdenticalNoDiff(t *testing.T) {
 	ref := decode(t, `{"id":"M1","name":"Inbox"}`)
 	cand := decode(t, `{"id":"M1","name":"Inbox"}`)

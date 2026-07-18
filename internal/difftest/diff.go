@@ -157,6 +157,8 @@ func compareObject(path string, ref, cand map[string]any, ids *idCorrespondence)
 			diffs = append(diffs, compareMessageID(fieldPath, rv, cv)...)
 		case idKeys[k]:
 			diffs = append(diffs, compareIDField(fieldPath, rv, cv, ids)...)
+		case k == "createdIds":
+			diffs = append(diffs, compareCreatedIDs(fieldPath, rv, cv, ids)...)
 		default:
 			diffs = append(diffs, compare(fieldPath, rv, cv, ids)...)
 		}
@@ -269,7 +271,7 @@ func compareIDField(path string, ref, cand any, ids *idCorrespondence) []Differe
 		if !ok {
 			return []Difference{{Path: path, Reference: ref, Candidate: cand, Reason: "type mismatch: id set vs " + typeName(cand)}}
 		}
-		return compareIDSet(path, r, c, ids)
+		return compareIDKeyedMap(path, r, c, ids)
 	case nil:
 		if cand != nil {
 			return []Difference{{Path: path, Reference: ref, Candidate: cand, Reason: "one side is null"}}
@@ -280,12 +282,46 @@ func compareIDField(path string, ref, cand any, ids *idCorrespondence) []Differe
 	}
 }
 
-// compareIDSet matches an id-keyed set (e.g. mailboxIds) using existing
-// bindings first, then falls back to sorted-order pairing for any ids not
-// yet bound by an earlier occurrence in this response.
-func compareIDSet(path string, ref, cand map[string]any, ids *idCorrespondence) []Difference {
+// compareCreatedIDs compares RFC 8620 §3.4's top-level "createdIds": a map
+// of client-chosen creationId (compared literally - both sides process the
+// same request, so the key sets must match exactly) to the server-assigned
+// id (opaque, compared via idCorrespondence like any other id).
+func compareCreatedIDs(path string, ref, cand any, ids *idCorrespondence) []Difference {
+	r, rok := ref.(map[string]any)
+	c, cok := cand.(map[string]any)
+	if !rok || !cok {
+		return compare(path, ref, cand, ids)
+	}
+	var diffs []Difference
+	keys := map[string]bool{}
+	for k := range r {
+		keys[k] = true
+	}
+	for k := range c {
+		keys[k] = true
+	}
+	for k := range keys {
+		rv, rok := r[k]
+		cv, cok := c[k]
+		if !rok || !cok {
+			diffs = append(diffs, Difference{Path: path + "." + k, Reference: rv, Candidate: cv, Reason: "creationId present on only one side"})
+			continue
+		}
+		diffs = append(diffs, compareIDField(path+"."+k, rv, cv, ids)...)
+	}
+	return diffs
+}
+
+// compareIDKeyedMap matches a map whose KEYS are opaque ids - either a set
+// (e.g. "mailboxIds": {id: true}) or an id-keyed map of values (e.g.
+// Foo/set's "updated": {id: patchOrNull}) - using existing id bindings
+// first, then falling back to sorted-order pairing for any ids not yet
+// bound by an earlier occurrence in this response. Once keys are paired,
+// their values are compared recursively (a no-op for the boolean-set case,
+// since true always equals true).
+func compareIDKeyedMap(path string, ref, cand map[string]any, ids *idCorrespondence) []Difference {
 	if len(ref) != len(cand) {
-		return []Difference{{Path: path, Reference: ref, Candidate: cand, Reason: fmt.Sprintf("id set size mismatch: %d vs %d", len(ref), len(cand))}}
+		return []Difference{{Path: path, Reference: ref, Candidate: cand, Reason: fmt.Sprintf("id-keyed map size mismatch: %d vs %d", len(ref), len(cand))}}
 	}
 
 	candRemaining := map[string]bool{}
@@ -295,6 +331,7 @@ func compareIDSet(path string, ref, cand map[string]any, ids *idCorrespondence) 
 
 	var unboundRef []string
 	var diffs []Difference
+	pairs := map[string]string{} // refID -> candID, for matched pairs
 	for refID := range ref {
 		candID, bound := ids.refToCand[refID]
 		if !bound {
@@ -302,10 +339,11 @@ func compareIDSet(path string, ref, cand map[string]any, ids *idCorrespondence) 
 			continue
 		}
 		if !candRemaining[candID] {
-			diffs = append(diffs, Difference{Path: path, Reference: refID, Candidate: cand, Reason: "bound id not present in candidate set"})
+			diffs = append(diffs, Difference{Path: path, Reference: refID, Candidate: cand, Reason: "bound id not present in candidate map"})
 			continue
 		}
 		delete(candRemaining, candID)
+		pairs[refID] = candID
 	}
 
 	var unboundCand []string
@@ -315,13 +353,19 @@ func compareIDSet(path string, ref, cand map[string]any, ids *idCorrespondence) 
 	sort.Strings(unboundRef)
 	sort.Strings(unboundCand)
 	if len(unboundRef) != len(unboundCand) {
-		diffs = append(diffs, Difference{Path: path, Reference: ref, Candidate: cand, Reason: "id set membership mismatch after applying known bindings"})
+		diffs = append(diffs, Difference{Path: path, Reference: ref, Candidate: cand, Reason: "id-keyed map membership mismatch after applying known bindings"})
 		return diffs
 	}
 	for i := range unboundRef {
 		if !ids.link(unboundRef[i], unboundCand[i]) {
 			diffs = append(diffs, Difference{Path: path, Reference: unboundRef[i], Candidate: unboundCand[i], Reason: "id mapping inconsistent with an earlier occurrence"})
+			continue
 		}
+		pairs[unboundRef[i]] = unboundCand[i]
+	}
+
+	for refID, candID := range pairs {
+		diffs = append(diffs, compare(path+"."+refID, ref[refID], cand[candID], ids)...)
 	}
 	return diffs
 }

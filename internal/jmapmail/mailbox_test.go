@@ -7,12 +7,13 @@ import (
 )
 
 func TestFromIMAPMailboxTopLevel(t *testing.T) {
+	r := testResolver(t)
 	inbox := imapsync.Mailbox{Name: "INBOX", Delim: '/', TotalEmails: 5, UnreadEmails: 2}
 	byName := map[string]imapsync.Mailbox{"INBOX": inbox}
-	jm := fromIMAPMailbox(inbox, byName)
+	jm := fromIMAPMailbox(r, inbox, byName)
 
-	if jm.ID != encodeID("INBOX") {
-		t.Fatalf("unexpected id: %s", jm.ID)
+	if jm.ID == "" {
+		t.Fatal("expected a non-empty id")
 	}
 	if jm.Name != "INBOX" {
 		t.Fatalf("unexpected name: %s", jm.Name)
@@ -25,14 +26,28 @@ func TestFromIMAPMailboxTopLevel(t *testing.T) {
 	}
 }
 
+func TestFromIMAPMailboxIDStableAcrossCalls(t *testing.T) {
+	r := testResolver(t)
+	inbox := imapsync.Mailbox{Name: "INBOX"}
+	byName := map[string]imapsync.Mailbox{"INBOX": inbox}
+
+	id1 := fromIMAPMailbox(r, inbox, byName).ID
+	id2 := fromIMAPMailbox(r, inbox, byName).ID
+	if id1 != id2 {
+		t.Fatalf("expected the same mailbox to get the same id across calls, got %q and %q", id1, id2)
+	}
+}
+
 func TestFromIMAPMailboxParentResolution(t *testing.T) {
+	r := testResolver(t)
 	parent := imapsync.Mailbox{Name: "Projects", Delim: '/'}
 	child := imapsync.Mailbox{Name: "Projects/2026", Delim: '/', ParentName: "Projects"}
 	byName := map[string]imapsync.Mailbox{"Projects": parent, "Projects/2026": child}
 
-	jm := fromIMAPMailbox(child, byName)
-	if jm.ParentID == nil || *jm.ParentID != encodeID("Projects") {
-		t.Fatalf("expected parentId to resolve to Projects, got %v", jm.ParentID)
+	parentID := fromIMAPMailbox(r, parent, byName).ID
+	jm := fromIMAPMailbox(r, child, byName)
+	if jm.ParentID == nil || *jm.ParentID != parentID {
+		t.Fatalf("expected parentId to resolve to Projects' id (%q), got %v", parentID, jm.ParentID)
 	}
 	if jm.Name != "2026" {
 		t.Fatalf("expected leaf display name, got %q", jm.Name)
@@ -40,16 +55,18 @@ func TestFromIMAPMailboxParentResolution(t *testing.T) {
 }
 
 func TestFromIMAPMailboxInboxRights(t *testing.T) {
+	r := testResolver(t)
 	inbox := imapsync.Mailbox{Name: "INBOX", Role: "inbox"}
-	jm := fromIMAPMailbox(inbox, map[string]imapsync.Mailbox{"INBOX": inbox})
+	jm := fromIMAPMailbox(r, inbox, map[string]imapsync.Mailbox{"INBOX": inbox})
 	if jm.MyRights.MayDelete || jm.MyRights.MayRename {
 		t.Fatalf("INBOX should not be renamable/deletable: %+v", jm.MyRights)
 	}
 }
 
 func TestFromIMAPMailboxRoleOmittedWhenEmpty(t *testing.T) {
+	r := testResolver(t)
 	mb := imapsync.Mailbox{Name: "Projects"}
-	jm := fromIMAPMailbox(mb, map[string]imapsync.Mailbox{"Projects": mb})
+	jm := fromIMAPMailbox(r, mb, map[string]imapsync.Mailbox{"Projects": mb})
 	if jm.Role != nil {
 		t.Fatalf("expected nil role, got %v", *jm.Role)
 	}

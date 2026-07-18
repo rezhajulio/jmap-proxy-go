@@ -147,9 +147,14 @@ func (r *Router) ValidateRequest(req *Request) *ProblemDetail {
 }
 
 // Dispatch runs every method call in order, resolving "#property" result
-// references against earlier responses in the same batch (RFC 8620 §3.7),
-// and returns the accumulated method responses.
-func (r *Router) Dispatch(ctx *CallContext, req *Request) []MethodCall {
+// references against earlier responses in the same batch (RFC 8620 §3.7)
+// and substituting "#creationId" argument values with the id a prior
+// Foo/set create actually assigned (RFC 8620 §3.6.1), and returns the
+// accumulated method responses plus the merged creation-id map (client-
+// supplied req.CreatedIDs plus every id minted by a Foo/set "created" this
+// batch), for the caller to echo back as the Response's top-level
+// "createdIds" (RFC 8620 §3.4).
+func (r *Router) Dispatch(ctx *CallContext, req *Request) ([]MethodCall, map[string]string) {
 	responses := make([]MethodCall, 0, len(req.MethodCalls))
 	createdIDs := map[string]string{}
 	for k, v := range req.CreatedIDs {
@@ -162,6 +167,7 @@ func (r *Router) Dispatch(ctx *CallContext, req *Request) []MethodCall {
 			responses = append(responses, MethodError(call.ID, "invalidResultReference", err.Error()))
 			continue
 		}
+		resolvedArgs = substituteCreationIDs(resolvedArgs, createdIDs)
 
 		handler, ok := r.handlers[call.Name]
 		if !ok {
@@ -179,10 +185,75 @@ func (r *Router) Dispatch(ctx *CallContext, req *Request) []MethodCall {
 			continue
 		}
 
-		responses = append(responses, MethodCall{Name: call.Name, Args: mustMarshal(result), ID: call.ID})
+		resultArgs := mustMarshal(result)
+		collectCreatedIDs(resultArgs, createdIDs)
+		responses = append(responses, MethodCall{Name: call.Name, Args: resultArgs, ID: call.ID})
 	}
 
-	return responses
+	return responses, createdIDs
+}
+
+// substituteCreationIDs replaces any string value of the form "#creationId"
+// anywhere in args with the real id, when that creationId is already known
+// (from an earlier Foo/set create in this batch, or client-supplied). A
+// "#creationId" with no known match is left as-is - the method call will
+// simply fail downstream (e.g. notFound) rather than a dedicated
+// invalidResultReference rejection, a deliberately simpler approximation
+// of the full RFC 8620 §3.6.1 behavior.
+func substituteCreationIDs(args json.RawMessage, createdIDs map[string]string) json.RawMessage {
+	if len(createdIDs) == 0 {
+		return args
+	}
+	var v any
+	if err := json.Unmarshal(args, &v); err != nil {
+		return args
+	}
+	return mustMarshal(substituteCreationIDsValue(v, createdIDs))
+}
+
+func substituteCreationIDsValue(v any, createdIDs map[string]string) any {
+	switch t := v.(type) {
+	case string:
+		if strings.HasPrefix(t, "#") {
+			if id, ok := createdIDs[strings.TrimPrefix(t, "#")]; ok {
+				return id
+			}
+		}
+		return t
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, val := range t {
+			out[k] = substituteCreationIDsValue(val, createdIDs)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, val := range t {
+			out[i] = substituteCreationIDsValue(val, createdIDs)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// collectCreatedIDs merges any Foo/set-shaped "created" map's ids
+// (RFC 8620 §5.3) into createdIDs, keyed by creationId, so later method
+// calls in the same batch can reference them via "#creationId".
+func collectCreatedIDs(resultArgs json.RawMessage, createdIDs map[string]string) {
+	var result struct {
+		Created map[string]struct {
+			ID string `json:"id"`
+		} `json:"created"`
+	}
+	if err := json.Unmarshal(resultArgs, &result); err != nil {
+		return
+	}
+	for creationID, obj := range result.Created {
+		if obj.ID != "" {
+			createdIDs[creationID] = obj.ID
+		}
+	}
 }
 
 // MethodErrorValue lets a handler signal a specific JMAP method-level error

@@ -16,6 +16,7 @@ func RegisterMailboxMethods(r *jmapserver.Router) {
 	r.Handle("Mailbox/get", handleMailboxGet)
 	r.Handle("Mailbox/query", handleMailboxQuery)
 	r.Handle("Mailbox/changes", handleMailboxChanges)
+	r.Handle("Mailbox/set", handleMailboxSet)
 }
 
 func loadMailboxes(ctx *jmapserver.CallContext) ([]imapsync.Mailbox, map[string]imapsync.Mailbox, error) {
@@ -44,10 +45,14 @@ func handleMailboxGet(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
+	r, err := resolverFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	jmapByID := make(map[string]Mailbox, len(mailboxes))
 	for _, mb := range mailboxes {
-		jm := fromIMAPMailbox(mb, byName)
+		jm := fromIMAPMailbox(r, mb, byName)
 		jmapByID[jm.ID] = jm
 	}
 
@@ -171,10 +176,14 @@ func handleMailboxQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (a
 	if err != nil {
 		return nil, err
 	}
+	r, err := resolverFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	var jmapList []Mailbox
 	for _, mb := range mailboxes {
-		jm := fromIMAPMailbox(mb, byName)
+		jm := fromIMAPMailbox(r, mb, byName)
 		ok, err := evalFilter(args.Filter, func(cond map[string]any) (bool, error) {
 			return matchesMailboxFilter(jm, cond)
 		})
@@ -220,10 +229,11 @@ func handleMailboxQuery(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (a
 		return nil, err
 	}
 
+	_, storeErr := storeFromContext(ctx)
 	result := queryResult{
 		AccountID:           ctx.AccountID,
 		QueryState:          mailboxSetState(mailboxes),
-		CanCalculateChanges: false,
+		CanCalculateChanges: storeErr == nil,
 		Position:            position,
 		IDs:                 page,
 		Limit:               args.Limit,
@@ -251,10 +261,12 @@ type changesResult struct {
 	Destroyed      []string `json:"destroyed"`
 }
 
-// handleMailboxChanges has no persistent change log to consult (see
-// internal/store doc comment), so it can only serve the trivial case where
-// nothing has changed since sinceState. Any other sinceState is a
-// legitimate cannotCalculateChanges per RFC 8620 §5.2.
+// handleMailboxChanges serves the trivial sinceState==current case
+// directly, and otherwise replays the change log built up by Mailbox/set
+// (see internal/store/changelog.go). A sinceState this server never
+// transitioned through - e.g. from before this process started, or from a
+// change made by a different IMAP client - can't be served and returns
+// cannotCalculateChanges per RFC 8620 §5.2.
 func handleMailboxChanges(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any, error) {
 	var args changesArgs
 	if err := json.Unmarshal(rawArgs, &args); err != nil {
@@ -271,7 +283,7 @@ func handleMailboxChanges(ctx *jmapserver.CallContext, rawArgs json.RawMessage) 
 	current := mailboxSetState(mailboxes)
 
 	if args.SinceState != current {
-		return nil, jmapserver.NewMethodError("cannotCalculateChanges", "no change history available for this sinceState")
+		return handleChangesFromLog(ctx, args, current, "mailbox")
 	}
 
 	return changesResult{
@@ -283,4 +295,11 @@ func handleMailboxChanges(ctx *jmapserver.CallContext, rawArgs json.RawMessage) 
 		Updated:        []string{},
 		Destroyed:      []string{},
 	}, nil
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

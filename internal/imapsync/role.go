@@ -39,6 +39,17 @@ var nameRoleFallback = map[string]string{
 	"all mail":         "archive",
 }
 
+// RoleToSpecialUse reverses specialUseRoles, for Mailbox/set create's
+// SPECIAL-USE hint.
+func RoleToSpecialUse(role string) (imap.MailboxAttr, bool) {
+	for attr, r := range specialUseRoles {
+		if r == role {
+			return attr, true
+		}
+	}
+	return "", false
+}
+
 // InferRole determines a mailbox's JMAP role from its IMAP name and
 // SPECIAL-USE attributes. name is the mailbox's own name (not full path,
 // though INBOX is always a top-level full path). SPECIAL-USE, when
