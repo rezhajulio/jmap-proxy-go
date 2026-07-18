@@ -71,7 +71,20 @@ CREATE TABLE IF NOT EXISTS mailbox_ids (
 	name    TEXT NOT NULL,
 	PRIMARY KEY (account, id)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS mailbox_ids_name ON mailbox_ids (account, name);`)
+CREATE UNIQUE INDEX IF NOT EXISTS mailbox_ids_name ON mailbox_ids (account, name);
+CREATE TABLE IF NOT EXISTS submissions (
+	account     TEXT NOT NULL,
+	id          TEXT NOT NULL,
+	email_id    TEXT NOT NULL,
+	identity_id TEXT NOT NULL,
+	thread_id   TEXT NOT NULL,
+	mail_from   TEXT NOT NULL,
+	rcpt_to     TEXT NOT NULL,
+	send_at     TIMESTAMP NOT NULL,
+	undo_status TEXT NOT NULL,
+	created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (account, id)
+);`)
 	return err
 }
 

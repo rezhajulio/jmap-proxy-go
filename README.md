@@ -8,17 +8,18 @@
 **jmap-proxy-go** exposes [JMAP](https://jmap.io/) (RFC 8620 core + RFC 8621
 mail) over a plain IMAP + SMTP backend that doesn't speak JMAP natively.
 
-Read and write paths for Mail are implemented and covered by unit tests plus
-a differential-testing harness (see [Testing](#testing)) run against a real
-IMAP backend. Send path (`EmailSubmission`) and push/polish (SSE, incremental
-sync) are not yet implemented — see the [Roadmap](#roadmap).
+Read, write, and send paths for Mail are implemented and covered by unit
+tests plus a differential-testing harness (see [Testing](#testing)) run
+against a real IMAP+SMTP backend, including a live end-to-end send test.
+Push/polish (SSE, incremental sync) is not yet implemented — see the
+[Roadmap](#roadmap).
 
 | Area | Status |
 |---|---|
-| Transport & session (`/session`, `POST /jmap`, method-call batching, result references) | ✅ |
+| Transport & session (`/session`, `POST /jmap`, method-call batching, result references, `#creationId` substitution) | ✅ |
 | Mail read path (`Mailbox/*`, `Email/*`, `Thread/get`) | ✅ |
 | Mail write path (`Mailbox/set`, `Email/set`, `Email/import`, `Email/copy`, blob upload/download) | ✅ |
-| Send path (`Identity`, `EmailSubmission`) | ⬜ not started |
+| Send path (`Identity/get`, `EmailSubmission/get`/`set`/`changes`) | ✅ |
 | Push (SSE), `queryChanges`, `Quota/get`, CONDSTORE/QRESYNC incremental sync | ⬜ not started |
 
 **Scope: Mail only.** No Calendars, no Contacts, no CalDAV/CardDAV, no OAuth
@@ -113,6 +114,11 @@ A few decisions worth knowing about before relying on this:
   than silently producing a stale id.
 - **No incremental IMAP sync yet**: most methods do a full account rescan.
   Correct, not fast, at accounts with many thousands of messages.
+- **One Identity per account, no delayed send**: `Identity` is synthesized
+  from the account's own address (a bare IMAP+SMTP backend has no separate
+  identity-management concept), and `EmailSubmission/set` sends
+  synchronously — `maxDelayedSend` is advertised as 0, and `undoStatus` is
+  `final` immediately, never `pending`.
 
 Inspired from  [jmapio/jmap-perl](https://github.com/jmapio/jmap-perl)
 
@@ -120,7 +126,6 @@ Inspired from  [jmapio/jmap-perl](https://github.com/jmapio/jmap-perl)
 
 Pull requests welcome.
 
-- [ ] `Identity/get`, `EmailSubmission/get`/`set` (SMTP submission)
 - [ ] `GET /eventsource` (SSE push, RFC 8620 §7.3)
 - [ ] `*/queryChanges` for Mailbox and Email
 - [ ] `Quota/get` (live from IMAP `GETQUOTAROOT`)

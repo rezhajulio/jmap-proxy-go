@@ -1,0 +1,7 @@
+{
+  "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:submission"],
+  "methodCalls": [
+    ["Identity/get", {"ids": null, "properties": ["email"]}, "c1"],
+    ["EmailSubmission/get", {"ids": null}, "c2"]
+  ]
+}

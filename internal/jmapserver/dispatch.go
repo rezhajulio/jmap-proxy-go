@@ -117,8 +117,9 @@ func NewRouter() *Router {
 	return &Router{
 		handlers: map[string]MethodHandler{},
 		KnownCapabilities: map[string]bool{
-			CapCore: true,
-			CapMail: true,
+			CapCore:       true,
+			CapMail:       true,
+			CapSubmission: true,
 		},
 	}
 }

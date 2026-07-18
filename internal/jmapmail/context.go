@@ -8,12 +8,13 @@ import (
 	"github.com/monperrus/jmap-proxy-go/internal/store"
 )
 
-// connKey and storeKey are the jmapserver.CallContext.Values keys under
-// which Server.PrepareContext (see cmd/jmap-proxy-go) stashes the
-// request's IMAP connection and change-log store.
+// connKey, storeKey, and senderKey are the jmapserver.CallContext.Values
+// keys under which Server.PrepareContext (see cmd/jmap-proxy-go) stashes
+// the request's IMAP connection, change-log store, and SMTP sender.
 const (
-	connKey  = "imapConn"
-	storeKey = "store"
+	connKey   = "imapConn"
+	storeKey  = "store"
+	senderKey = "emailSender"
 )
 
 // WithConn returns a jmapserver.CallContext.Values entry for conn. Callers
@@ -27,6 +28,11 @@ func WithConn(values map[string]any, conn *imapsync.Conn) {
 // cannotCalculateChanges / an error if it's absent.
 func WithStore(values map[string]any, s *store.Store) {
 	values[storeKey] = s
+}
+
+// WithSender attaches the SMTP sender used by EmailSubmission/set.
+func WithSender(values map[string]any, sender EmailSender) {
+	values[senderKey] = sender
 }
 
 func connFromContext(ctx *jmapserver.CallContext) (*imapsync.Conn, error) {
@@ -43,4 +49,12 @@ func storeFromContext(ctx *jmapserver.CallContext) (*store.Store, error) {
 		return nil, errors.New("no store attached to this request")
 	}
 	return s, nil
+}
+
+func senderFromContext(ctx *jmapserver.CallContext) (EmailSender, error) {
+	sender, ok := ctx.Values[senderKey].(EmailSender)
+	if !ok || sender == nil {
+		return nil, errors.New("no email sender attached to this request")
+	}
+	return sender, nil
 }

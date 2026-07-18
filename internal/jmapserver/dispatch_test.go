@@ -246,4 +246,10 @@ func TestBuildSession(t *testing.T) {
 	if _, ok := s.Accounts["user@example.com"]; !ok {
 		t.Fatalf("expected account entry for user@example.com: %+v", s.Accounts)
 	}
+	if s.PrimaryAccounts[CapSubmission] != "user@example.com" {
+		t.Fatalf("expected submission primary account: %+v", s.PrimaryAccounts)
+	}
+	if _, ok := s.Accounts["user@example.com"].AccountCapabilities[CapSubmission]; !ok {
+		t.Fatalf("expected submission account capability advertised: %+v", s.Accounts["user@example.com"])
+	}
 }

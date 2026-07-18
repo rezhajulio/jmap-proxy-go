@@ -25,9 +25,18 @@ type Account struct {
 }
 
 const (
-	CapCore = "urn:ietf:params:jmap:core"
-	CapMail = "urn:ietf:params:jmap:mail"
+	CapCore       = "urn:ietf:params:jmap:core"
+	CapMail       = "urn:ietf:params:jmap:mail"
+	CapSubmission = "urn:ietf:params:jmap:submission"
 )
+
+// SubmissionCapability is the value advertised for
+// urn:ietf:params:jmap:submission (RFC 8621 §7.1). MaxDelayedSend is 0:
+// EmailSubmission/set sends synchronously, no scheduled/delayed sends.
+type SubmissionCapability struct {
+	MaxDelayedSend       uint64         `json:"maxDelayedSend"`
+	SubmissionExtensions map[string]any `json:"submissionExtensions"`
+}
 
 // CoreCapability is the value advertised for urn:ietf:params:jmap:core.
 type CoreCapability struct {
@@ -58,6 +67,10 @@ func BuildSession(baseURL, username, state string) Session {
 				CollationAlgorithms:   []string{"i;unicode-casemap"},
 			},
 			CapMail: map[string]any{},
+			CapSubmission: SubmissionCapability{
+				MaxDelayedSend:       0,
+				SubmissionExtensions: map[string]any{},
+			},
 		},
 		Accounts: map[string]Account{
 			accountID: {
@@ -65,12 +78,14 @@ func BuildSession(baseURL, username, state string) Session {
 				IsPersonal: true,
 				IsReadOnly: false,
 				AccountCapabilities: map[string]any{
-					CapMail: map[string]any{},
+					CapMail:       map[string]any{},
+					CapSubmission: map[string]any{},
 				},
 			},
 		},
 		PrimaryAccounts: map[string]string{
-			CapMail: accountID,
+			CapMail:       accountID,
+			CapSubmission: accountID,
 		},
 		Username:       username,
 		APIURL:         baseURL + "/jmap",

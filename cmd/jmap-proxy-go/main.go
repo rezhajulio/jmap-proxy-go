@@ -19,6 +19,7 @@ import (
 	"github.com/monperrus/jmap-proxy-go/internal/imapsync"
 	"github.com/monperrus/jmap-proxy-go/internal/jmapmail"
 	"github.com/monperrus/jmap-proxy-go/internal/jmapserver"
+	"github.com/monperrus/jmap-proxy-go/internal/smtpsync"
 	"github.com/monperrus/jmap-proxy-go/internal/store"
 )
 
@@ -120,6 +121,8 @@ func cmdServe(args []string) {
 	jmapserver.RegisterCoreMethods(router)
 	jmapmail.RegisterMailboxMethods(router)
 	jmapmail.RegisterEmailMethods(router)
+	jmapmail.RegisterIdentityMethods(router)
+	jmapmail.RegisterEmailSubmissionMethods(router)
 
 	srv := &jmapserver.Server{
 		Router:  router,
@@ -201,6 +204,7 @@ func (b *imapBackend) prepareContext(ctx *jmapserver.CallContext) (func(), error
 	}
 	jmapmail.WithConn(ctx.Values, conn)
 	jmapmail.WithStore(ctx.Values, b.store)
+	jmapmail.WithSender(ctx.Values, &smtpBackend{store: b.store, creds: b.creds})
 	return func() { conn.Close() }, nil
 }
 
@@ -211,6 +215,24 @@ func (b *imapBackend) sessionState(email string) (string, error) {
 	}
 	defer conn.Close()
 	return jmapmail.ComputeState(conn)
+}
+
+// smtpBackend implements jmapmail.EmailSender.
+type smtpBackend struct {
+	store *store.Store
+	creds *credentials.Store
+}
+
+func (b *smtpBackend) Send(ctx context.Context, accountID, mailFrom string, rcptTo []string, raw []byte) error {
+	acct, err := b.store.GetAccount(ctx, accountID)
+	if err != nil {
+		return fmt.Errorf("look up account: %w", err)
+	}
+	password, err := b.creds.Decrypt(acct.EncryptedPassword)
+	if err != nil {
+		return fmt.Errorf("decrypt password: %w", err)
+	}
+	return smtpsync.Send(acct.SMTPHost, acct.SMTPPort, smtpsync.Security(acct.SMTPSecurity), acct.LoginUser, password, mailFrom, rcptTo, raw)
 }
 
 func cmdAccount(args []string) {

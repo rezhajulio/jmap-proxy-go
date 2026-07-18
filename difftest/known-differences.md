@@ -116,3 +116,29 @@ than email reads/writes, and the fix touches every call site that
 threads a mailbox name through IMAP operations (`FetchEnvelopes`,
 `AppendMessage`, `CopyMessage`, `ExpungeMessage`, `FetchTextParts`,
 `FetchRaw`), not just id encoding.
+
+## Milestone 3: `submission/identity_and_submission_get.json`
+
+`Identity/get` ignores the request's `properties` filter: asking for only
+`["email"]` still gets back every field, including a long list of
+jmap-perl-proprietary Identity extensions that aren't in RFC 8621 §6.1 at
+all (`addBccOnSMTP`, `autoBcc`, `enableExternalSMTP`, `isAutoConfigured`,
+`popLinkId`, `saveAttachments`, `saveOnSMTP`, `saveSentTo`, `smtpPassword`,
+`smtpPort`, `smtpRemoteService`, `smtpSSL`, `smtpServer`, `smtpUser`,
+`useForAutoReply` - these expose the account's own SMTP configuration
+through the Identity object, which is jmap-perl-specific). The candidate
+only implements the RFC 8621 §6.1 Identity properties and correctly
+respects `properties` filtering; not worth widening to match.
+
+`EmailSubmission/get` with `"ids": null` is rejected by the reference with
+`invalidArguments` (`"arguments": ["ids"]`) instead of returning every
+submission, which is what RFC 8620 §5.1's generic `Foo/get` semantics call
+for and what the candidate does. Likely a reference-side gap specific to
+this method (plain `Mailbox/get`/`Email/get` with `ids: null` both work
+against the reference) rather than a deliberate restriction; not
+replicated.
+
+Both directions favor the candidate being closer to the RFC text, which
+this repo cares about more than jmap-perl bug-for-bug fidelity - see
+README.md's Layer 1 (RFC conformance) vs. Layer 2 (behavioral parity)
+distinction.
