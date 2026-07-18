@@ -1,207 +1,165 @@
 # jmap-proxy-go
 
-A Go reimplementation of [jmapio/jmap-perl](https://github.com/jmapio/jmap-perl)'s
-core role: expose JMAP (RFC 8620/8621) over an IMAP+SMTP backend that doesn't
-speak JMAP natively. Motivated by finding two real, non-hypothetical bugs in
-jmap-perl in one afternoon of light real-world use
-([#63](https://github.com/jmapio/jmap-perl/pull/63),
-[#64](https://github.com/jmapio/jmap-perl/pull/64)) and wanting a
-memory-safe, easier-to-maintain implementation going forward. See the Go vs
-Rust discussion in the `email-control-plane-ai-agent` project history for why
-Go: the deciding factor is `emersion/go-imap`'s maturity — it already handles
-IMAP4rev1/rev2, CONDSTORE, QRESYNC, IDLE — which de-risks exactly the part of
-this project that's actually hard (IMAP-backend translation, not the JMAP
-JSON layer).
+[![CI](https://github.com/monperrus/jmap-proxy-go/actions/workflows/ci.yml/badge.svg)](https://github.com/monperrus/jmap-proxy-go/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/monperrus/jmap-proxy-go.svg)](https://pkg.go.dev/github.com/monperrus/jmap-proxy-go)
+[![Go Report Card](https://goreportcard.com/badge/github.com/monperrus/jmap-proxy-go)](https://goreportcard.com/report/github.com/monperrus/jmap-proxy-go)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Scope for v1: Mail only.** No Calendars, no Contacts, no multi-provider
-OAuth (Gmail/Fastmail token flows), no CalDAV/CardDAV. One backend type:
-plain IMAP + SMTP with password auth, matching our actual deployment. See
+**jmap-proxy-go** exposes [JMAP](https://jmap.io/) (RFC 8620 core + RFC 8621
+mail) over a plain IMAP + SMTP backend that doesn't speak JMAP natively. It's
+a memory-safe, single-binary reimplementation of the core proxying role of
+[jmapio/jmap-perl](https://github.com/jmapio/jmap-perl), built after finding
+two real bugs in jmap-perl during light real-world use
+([#63](https://github.com/jmapio/jmap-perl/pull/63): broken IMAP folder-role
+detection, [#64](https://github.com/jmapio/jmap-perl/pull/64): comparing an
+encrypted password against a plaintext one and always failing auth).
+
+**Scope: Mail only.** No Calendars, no Contacts, no CalDAV/CardDAV, no OAuth
+provider flows — one backend type, plain IMAP + SMTP with password auth. See
 [Non-goals](#non-goals).
 
-## Reference implementation and test fixtures
+## Why
 
-Everything here is grounded in infrastructure that already exists and is
-already verified working — no new servers or accounts to provision.
+Bridging JMAP to IMAP is a translation problem, and the interesting bugs live
+in the translation layer, not the JSON layer: folder role inference,
+credential handling, id stability across renames, RFC-required response
+shapes that are easy to get subtly wrong. This project leans on
+[emersion/go-imap](https://github.com/emersion/go-imap) for the mature,
+already-hardened parts (IMAP4rev1/rev2, CONDSTORE, QRESYNC, IDLE), and spends
+its own effort on the translation logic and on a differential-testing harness
+that catches divergence from a known-good reference implementation
+automatically, rather than by manual inspection.
 
-| Role | Value |
+## Status
+
+Read and write paths for Mail are implemented and covered by unit tests plus
+a differential-testing harness (see [Testing](#testing)) run against a real
+IMAP backend. Send path (`EmailSubmission`) and push/polish (SSE, incremental
+sync) are not yet implemented — see the [Roadmap](#roadmap).
+
+| Area | Status |
 |---|---|
-| Reference (oracle) server | `https://jmap.gakoy.com` — jmap-perl, Dokku app `jmap` on `rootmab`, patched with #63 and #64 |
-| Reference server source | `github.com/monperrus/jmap-perl`, branch `fixes` |
-| Test backend (IMAP+SMTP) | `rootmab.monperrus.net` — poste.io (Haraka + Dovecot) |
-| Test account | `martin@agents.usemajordomo.com` — IMAP 993/SSL, SMTP 465/SSL |
-| Test account credentials | kuzymail profile `martin@agents.usemajordomo.com`, or `keyring get` per `~/.config/kuzymail/accounts.json` — never hardcode the password in this repo or in test fixtures |
-| Safe send-test sink | `monperrus-bot@agents.usemajordomo.com` — a second controlled mailbox already used as the delivery-verification target in `jmap-experiment`'s `test_submit_and_receive_external_email`, verified via `kuzymail sync`/`kuzymail list` |
-| RFC conformance suite | `../jmap-experiment` — black-box JMAP Core/Mail test suite (Python stdlib, no deps), already exercised against `jmap.gakoy.com` |
+| Transport & session (`/session`, `POST /jmap`, method-call batching, result references) | ✅ |
+| Mail read path (`Mailbox/*`, `Email/*`, `Thread/get`) | ✅ |
+| Mail write path (`Mailbox/set`, `Email/set`, `Email/import`, `Email/copy`, blob upload/download) | ✅ |
+| Send path (`Identity`, `EmailSubmission`) | ⬜ not started |
+| Push (SSE), `queryChanges`, `Quota/get`, CONDSTORE/QRESYNC incremental sync | ⬜ not started |
 
-Both the reference server and the test mailbox are real, already-running
-infrastructure with real mail in them (6 folders, 1000+ messages as of this
-writing) — read-path tests get realistic data for free; write-path tests
-must be careful (see below).
-
-## The test loop
-
-Two complementary layers, both driven off the same fixtures above. Neither
-requires a mock IMAP server — everything runs against the real backend, which
-is the whole point: mocks would hide exactly the kind of server-specific
-quirk that caused both jmap-perl bugs.
-
-### Layer 1 — RFC conformance (absolute correctness)
-
-Point `jmap-experiment`'s existing suite at the Go implementation directly:
+## Quick start
 
 ```sh
-cd ../jmap-experiment
-export JMAP_SESSION_URL='http://localhost:9000/.well-known/jmap'   # jmap-proxy-go, running locally
-export JMAP_USERNAME='martin@agents.usemajordomo.com'
-export JMAP_PASSWORD="$(kuzymail secret --profile martin@agents.usemajordomo.com)"  # or keyring
-python -m unittest discover -v
+go build -o jmap-proxy-go ./cmd/jmap-proxy-go
+
+# Register an IMAP+SMTP account. The password is read from stdin so it
+# never appears in shell history or a process listing.
+echo "$IMAP_PASSWORD" | ./jmap-proxy-go account set \
+  -email you@example.com \
+  -imap-host imap.example.com -imap-port 993 -imap-security ssl \
+  -smtp-host smtp.example.com -smtp-port 465 -smtp-security ssl
+
+./jmap-proxy-go serve -addr :9000 -base-url http://localhost:9000
 ```
 
-Read-only by default. Add `JMAP_RUN_MUTATING=1` once `Mailbox/set` and
-`Email/set` exist, and `JMAP_RUN_SEND_TEST=1` once `EmailSubmission/set`
-exists (sends one real message to `monperrus-bot@agents.usemajordomo.com`
-and verifies delivery via `kuzymail`).
+Point any JMAP client at `http://localhost:9000/.well-known/jmap` with Basic
+auth (the account email + its IMAP password).
 
-This suite doesn't know jmap-perl exists — it validates against the RFC
-text. Run it against `jmap.gakoy.com` too, at any time, as a sanity check
-that the oracle itself stays green.
+Account credentials are stored AES-256-GCM-encrypted in a local SQLite
+database (`account set`/`serve` share a master key file, generated on first
+run — see `-master-key-file`).
 
-### Layer 2 — Differential testing against jmap-perl (behavioral parity)
+## Testing
 
-This is the primary loop, and the reason this plan exists: for every method
-implemented, fire the *identical* JMAP request at both servers and diff the
-normalized JSON response. A new tool, `cmd/difftest`, in this repo:
+Two complementary layers:
+
+**Unit tests** (`go test ./...`) — no network required, cover the pure
+translation logic (folder role inference, MIME body extraction, filter/sort
+evaluation, id encoding, the JSON-diff engine itself, ...).
+
+**Differential testing** (`cmd/difftest`) — fires an identical JMAP request
+at a reference JMAP server and this implementation, normalizes both
+responses (opaque ids, state tokens, timestamps, and Message-ID hostnames
+are server-specific and excluded from the comparison), and diffs the rest
+structurally. Case files live in `difftest/cases/`, one JMAP request body per
+file; cases under `difftest/cases/mutating/` only run with `-mutate` and are
+self-cleaning (create, verify, destroy in one batched request).
 
 ```sh
 go run ./cmd/difftest \
-  -reference https://jmap.gakoy.com \
+  -reference https://your-reference-jmap-server \
   -candidate http://localhost:9000 \
-  -account martin@agents.usemajordomo.com \
-  -password-cmd 'kuzymail secret --profile martin@agents.usemajordomo.com' \
-  ./difftest/cases/mailbox_get.json
+  -account you@example.com \
+  -password-cmd 'your-secret-manager show-password --account you@example.com' \
+  ./difftest/cases
 ```
 
-- **Case files** (`difftest/cases/*.json`): one JMAP request body per file,
-  organized by method, checked into this repo. Start with read-only methods,
-  add mutating cases (wrapped in create+destroy, mirroring
-  `jmap-experiment`'s `temporary_mailbox` pattern) once `*/set` exists.
-- **Normalization before diff** — exact byte equality is the wrong bar,
-  since the two servers mint their own opaque IDs independently:
-  - `id`, `blobId`, `threadId`, `mailboxId`, `emailId`, `submissionId`,
-    `accountId` → replaced with stable placeholders (`<id:N>`) assigned by
-    first-seen order in each response, so structural shape is compared, not
-    literal values.
-  - `state`, `queryState`, `sessionState` → replaced with `<state>`.
-  - Timestamps (`receivedAt`, `sentAt`, `updated`, `created`, etc.) →
-    compared for parseability + a max-skew tolerance, not exact equality.
-  - `Message-ID` headers containing a hostname → hostname masked.
-- **Pass/fail**: after normalization, structural JSON diff. Any remaining
-  difference is either a real bug in the candidate or a legitimate,
-  documented divergence (record those in `difftest/known-differences.md`
-  with a reason — e.g. if we deliberately don't replicate a jmap-perl
-  RFC-compliance bug that's still open upstream).
-- **Wire into `go test`**: `go test ./difftest/...` runs every case file
-  through the harness so `go test ./...` is the single command that gates
-  a change — no separate CI step to remember.
+Any remaining difference after normalization is either a real bug or a
+deliberate, documented divergence — see `difftest/known-differences.md`.
+`go test ./difftest/...` wires the whole suite into `go test ./...`, but is a
+no-op unless `JMAP_DIFFTEST_REFERENCE`/`JMAP_DIFFTEST_CANDIDATE` are set, so
+a plain checkout stays green without any live infrastructure.
 
-### Mutating / send-test safety rules
-
-Same discipline as `jmap-experiment`, reused rather than reinvented:
-
-- Mutating cases only run behind an explicit flag (`-mutate`), never by
-  default.
-- All created objects (mailboxes, emails, submissions) are named/tagged
-  `jmap-proxy-go-difftest-*` and destroyed in a deferred cleanup even on
-  assertion failure.
-- Send tests go only to `monperrus-bot@agents.usemajordomo.com` and are
-  verified received via `kuzymail sync` + `kuzymail list`, matching
-  `jmap-experiment`'s existing `test_submit_and_receive_external_email`.
-  Never send to a real external recipient from this harness.
-- Run mutating/send cases against **both** servers in the same test run so
-  a bad candidate can't corrupt the reference account's state relative to
-  what the next comparison expects.
-
-## Feature checklist (parity target)
-
-Scoped down from jmap-perl's full roadmap to the Mail-only, single-backend
-subset. "Done" means: implemented *and* green in the Layer 2 differential
-suite against `jmap.gakoy.com` for that method's case files.
-
-### Milestone 0 — transport & session
-- [x] `GET /.well-known/jmap` → 301 → `/session`
-- [x] `GET /session` — RFC 8620 session object, Basic auth (decrypt-before-compare — don't reintroduce jmap-perl bug #64)
-- [x] `POST /jmap` — method-call batching, result references (`#property` / `resultOf`)
-- [x] Request-level errors as RFC 7807 JSON (`notJSON`, `notRequest`, `unknownCapability`)
-- [x] `Core/echo`
-
-### Milestone 1 — read path
-- [ ] `Mailbox/get`, `Mailbox/query`, `Mailbox/changes`
-- [x] `Email/get`, `Email/query` (filters, sort, pagination, `calculateTotal`), `Email/changes`
-- [x] `Thread/get`
-- [x] IMAP sync engine: LIST/folder mapping with SPECIAL-USE + role inference
-      (this is where jmap-perl bug #63 lived — differential-test folder role
-      assignment specifically, against every folder in the test account)
-- [ ] CONDSTORE/QRESYNC-based incremental sync (`go-imap`'s support) — every
-      call currently does a full re-scan; see the `threadGraph`/`loadAllEmails`
-      TODOs in `internal/jmapmail`
-- [x] MIME parsing → `textBody`, `htmlBody`, `bodyValues`, `preview`,
-      `hasAttachment` (raw `bodyStructure` property itself not yet exposed)
-- [x] Threading (Message-ID/In-Reply-To grouping; not a full References-header
-      walk - see `internal/jmapmail/thread.go`)
-
-### Milestone 2 — write path
-- [x] `Mailbox/set` (create/update/destroy, `onDestroyRemoveEmails`)
-- [x] `Email/set` (keyword patch, mailboxIds patch limited to adding extra
-      mailboxes - see difftest/known-differences.md - and destroy)
-- [x] `Email/import`, blob upload/download (`/upload`, `/download`) — **with
-      auth**, unlike jmap-perl's flagged gap. (No separate `/raw` endpoint:
-      `/download/{accountId}/{blobId}/{name}` already serves an existing
-      Email's raw RFC 5322 content when `blobId` is that Email's own id.)
-- [x] `Email/copy`
-
-### Milestone 3 — send path
-- [ ] `Identity/get`
-- [ ] `EmailSubmission/get`, `EmailSubmission/set` (SMTP submission, `onSuccessUpdateEmail`/`onSuccessDestroyEmail`)
-- [ ] End-to-end send-test green (via `monperrus-bot@agents.usemajordomo.com`)
-
-### Milestone 4 — push & polish
-- [ ] `GET /eventsource` (SSE, RFC 8620 §7.3), correct `{interval:N}` ping payload
-- [ ] `*/queryChanges` for Mailbox and Email
-- [ ] `Quota/get` (live from IMAP `GETQUOTAROOT`)
-- [ ] Credential encryption at rest (AES-256-GCM, matching jmap-perl's `CredentialStore` design — don't ship plaintext passwords in the account DB)
-
-## Non-goals
-
-- Calendars, Contacts, CalDAV/CardDAV — jmap-perl supports these; we don't
-  need them for the email control plane.
-- OAuth2 provider flows (Gmail, Fastmail) — our backend is plain IMAP+SMTP
-  password auth. Revisit only if a future backend needs it.
-- JMAP-to-JMAP passthrough — not needed while the backend is poste.io/Dovecot.
-- Multi-tenant account signup UI / webmail — this proxy is a control-plane
-  component, not a product with end users self-provisioning.
-
-## Architecture sketch
+## Architecture
 
 ```
 cmd/
   jmap-proxy-go/     main binary
-  difftest/          differential-testing CLI (Layer 2 above)
+  difftest/          differential-testing CLI
 internal/
-  jmapserver/        HTTP + JSON-RPC dispatch, session, method-call batching
-  jmapmail/          Email/Mailbox/Thread/EmailSubmission method implementations
-  imapsync/          IMAP backend translation (go-imap-based), the risk area
-  store/             local cache (SQLite, mirrors jmap-perl's per-account DB)
-  credentials/       encryption at rest
+  jmapserver/        HTTP + JSON-RPC dispatch, session, method-call batching, blobs
+  jmapmail/          Mailbox/Email/Thread method implementations
+  imapsync/          IMAP backend translation (go-imap-based)
+  store/             SQLite: account config, change log, blobs, mailbox-id mapping
+  credentials/       AES-256-GCM encryption at rest
 difftest/
   cases/             one JSON request per file, organized by method
   known-differences.md
 ```
 
-## Repo setup
+## Design notes
 
-This directory is currently empty. First commit should be: Go module init,
-`cmd/jmap-proxy-go` skeleton that serves a `/session` returning a minimal
-RFC 8620-shaped object, and `cmd/difftest` with normalization + diff logic
-working end-to-end against two *identical* jmap-perl instances (proving the
-harness itself is correct before there's a candidate to test) — then start
-on Milestone 0 for real.
+A few decisions worth knowing about before relying on this:
+
+- **Mailbox ids are stable across renames**; they're minted once and
+  persisted, not derived from the current IMAP folder name (RFC 8620 §1.2
+  requires ids be immutable — deriving them from a renameable name doesn't
+  satisfy that).
+- **Email ids are not yet stable across a mailbox rename** (they currently
+  encode the containing mailbox name + IMAP UID). Documented, not silently
+  broken — see `difftest/known-differences.md`.
+- **No cross-mailbox message deduplication**: since a bare IMAP backend has
+  no native "one message, many folders" concept, each IMAP copy of a message
+  is its own JMAP `Email` object. `Email/set`'s `mailboxIds` patch can add a
+  copy to another mailbox but can't remove the mailbox that defines the
+  object's own id without breaking that id — that path is rejected rather
+  than silently producing a stale id.
+- **No incremental IMAP sync yet**: most methods do a full account rescan.
+  Correct, not fast, at accounts with many thousands of messages.
+
+## Non-goals
+
+- Calendars, Contacts, CalDAV/CardDAV.
+- OAuth2 provider flows (Gmail, Fastmail) — this proxies to a single IMAP
+  backend with password auth.
+- JMAP-to-JMAP passthrough.
+- Multi-tenant signup UI / webmail — this is a control-plane component, one
+  account per configured backend.
+
+## Roadmap
+
+- [ ] `Identity/get`, `EmailSubmission/get`/`set` (SMTP submission)
+- [ ] `GET /eventsource` (SSE push, RFC 8620 §7.3)
+- [ ] `*/queryChanges` for Mailbox and Email
+- [ ] `Quota/get` (live from IMAP `GETQUOTAROOT`)
+- [ ] CONDSTORE/QRESYNC-based incremental sync
+
+## Contributing
+
+Issues and PRs welcome. `go build ./... && go vet ./... && go test ./...`
+should stay green; CI runs the same. If you're changing translation
+behavior (folder roles, id schemes, MIME handling), a differential-test case
+file under `difftest/cases/` demonstrating the before/after is the most
+convincing kind of evidence.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
