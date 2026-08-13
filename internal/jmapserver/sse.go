@@ -51,6 +51,11 @@ func (s *Server) EventSourceHandler() http.HandlerFunc {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
+		// SSE is a long-lived stream. Tell nginx (and compatible reverse
+		// proxies) to pass each flushed event straight through; otherwise a
+		// client such as Sterna may wait for a ping that is sitting in a proxy
+		// buffer and eventually report an unrelated request as a read timeout.
+		w.Header().Set("X-Accel-Buffering", "no")
 		w.WriteHeader(http.StatusOK)
 
 		last, err := s.States.AccountStates(r.Context(), username, types)

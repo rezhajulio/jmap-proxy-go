@@ -1,10 +1,34 @@
 package jmapserver
 
 import (
+	"context"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
 )
+
+type sseTestAuth struct{}
+
+func (sseTestAuth) Authenticate(context.Context, string, string) (bool, error) { return true, nil }
+
+type sseTestStates struct{}
+
+func (sseTestStates) AccountStates(context.Context, string, []string) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+
+func TestEventSourceDisablesProxyBuffering(t *testing.T) {
+	s := &Server{Auth: sseTestAuth{}, States: sseTestStates{}}
+	req := httptest.NewRequest(http.MethodGet, "/eventsource?closeafter=state", nil)
+	req.SetBasicAuth("user", "password")
+	rec := httptest.NewRecorder()
+
+	s.EventSourceHandler().ServeHTTP(rec, req)
+	if got := rec.Header().Get("X-Accel-Buffering"); got != "no" {
+		t.Fatalf("X-Accel-Buffering = %q, want no", got)
+	}
+}
 
 func TestParseSSETypesEmptyMeansWildcard(t *testing.T) {
 	got := parseSSETypes("")
