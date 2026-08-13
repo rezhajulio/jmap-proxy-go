@@ -99,6 +99,7 @@ func cmdServe(args []string) {
 	tlsKey := fs.String("tls-key", "", "TLS private-key PEM file (requires -tls-cert)")
 	dbPath := fs.String("db", filepath.Join(defaultDataDir(), "jmap-proxy.db"), "sqlite database path")
 	keyPath := fs.String("master-key-file", filepath.Join(defaultDataDir(), "master.key"), "AES-256-GCM master key file (base64, generated if absent)")
+	autoProvisionHost := fs.String("auto-provision-host", "", "if set, an unknown email is auto-registered on first login that authenticates against this IMAP+SMTP host (993/ssl, 465/ssl)")
 	fs.Parse(args)
 
 	masterKey, err := loadOrCreateMasterKey(*keyPath)
@@ -116,7 +117,7 @@ func cmdServe(args []string) {
 	}
 	defer db.Close()
 
-	auth := &accountAuthenticator{store: db, creds: creds}
+	auth := &accountAuthenticator{store: db, creds: creds, autoProvisionHost: *autoProvisionHost}
 	backend := &imapBackend{store: db, creds: creds}
 
 	router := jmapserver.NewRouter()
@@ -170,13 +171,19 @@ func cmdServe(args []string) {
 type accountAuthenticator struct {
 	store *store.Store
 	creds *credentials.Store
+	// autoProvisionHost, if non-empty, is the IMAP+SMTP host that an unknown
+	// email is verified and registered against on first login (993/ssl for
+	// IMAP, 465/ssl for SMTP). Every account on a given jmap-proxy-go
+	// deployment lives behind the same mail server, so one host covers all
+	// domains rather than deriving one per email domain.
+	autoProvisionHost string
 }
 
 func (a *accountAuthenticator) Authenticate(ctx context.Context, username, password string) (bool, error) {
 	acct, err := a.store.GetAccount(ctx, username)
 	if err != nil {
 		if err == store.ErrNotFound {
-			return false, nil
+			return a.autoProvision(ctx, username, password)
 		}
 		return false, err
 	}
@@ -187,6 +194,42 @@ func (a *accountAuthenticator) Authenticate(ctx context.Context, username, passw
 		return false, err
 	}
 	return subtle.ConstantTimeCompare([]byte(actual), []byte(password)) == 1, nil
+}
+
+// autoProvision registers username on first login that presents a password
+// valid against autoProvisionHost's IMAP server. Disabled (returns false,
+// nil) when autoProvisionHost is unset.
+func (a *accountAuthenticator) autoProvision(ctx context.Context, username, password string) (bool, error) {
+	if a.autoProvisionHost == "" {
+		return false, nil
+	}
+
+	conn, err := imapsync.Connect(a.autoProvisionHost, 993, imapsync.SecuritySSL, username, password)
+	if err != nil {
+		return false, nil
+	}
+	conn.Close()
+
+	encrypted, err := a.creds.Encrypt(password)
+	if err != nil {
+		return false, err
+	}
+	err = a.store.UpsertAccount(ctx, &store.Account{
+		Email:             username,
+		LoginUser:         username,
+		IMAPHost:          a.autoProvisionHost,
+		IMAPPort:          993,
+		IMAPSecurity:      string(imapsync.SecuritySSL),
+		SMTPHost:          a.autoProvisionHost,
+		SMTPPort:          465,
+		SMTPSecurity:      string(imapsync.SecuritySSL),
+		EncryptedPassword: encrypted,
+	})
+	if err != nil {
+		return false, err
+	}
+	log.Printf("auto-provisioned account %s against %s", username, a.autoProvisionHost)
+	return true, nil
 }
 
 // imapBackend connects the JMAP layer to the account's IMAP server: one
