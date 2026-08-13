@@ -14,4 +14,4 @@ ENV BASE_URL=http://localhost:9000
 EXPOSE 9000
 VOLUME /data
 
-CMD ["sh", "-c", "exec jmap-proxy-go serve -addr :9000 -base-url \"$BASE_URL\" -db /data/jmap-proxy.db -master-key-file /data/master.key"]
+CMD ["sh", "-c", "exec jmap-proxy-go serve -addr :9000 -base-url \"${BASEURL:-$BASE_URL}\" -db /data/jmap-proxy.db -master-key-file /data/master.key"]
