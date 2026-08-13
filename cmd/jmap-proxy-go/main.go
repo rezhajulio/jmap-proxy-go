@@ -95,6 +95,8 @@ func cmdServe(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	addr := fs.String("addr", ":9000", "listen address")
 	baseURL := fs.String("base-url", "http://localhost:9000", "external base URL used in the session object")
+	tlsCert := fs.String("tls-cert", "", "TLS certificate PEM file (requires -tls-key)")
+	tlsKey := fs.String("tls-key", "", "TLS private-key PEM file (requires -tls-cert)")
 	dbPath := fs.String("db", filepath.Join(defaultDataDir(), "jmap-proxy.db"), "sqlite database path")
 	keyPath := fs.String("master-key-file", filepath.Join(defaultDataDir(), "master.key"), "AES-256-GCM master key file (base64, generated if absent)")
 	fs.Parse(args)
@@ -155,7 +157,13 @@ func cmdServe(args []string) {
 	mux.HandleFunc("GET /download/{accountId}/{blobId}/{name}", srv.DownloadHandler())
 	mux.HandleFunc("GET /eventsource", srv.EventSourceHandler())
 
+	if (*tlsCert == "") != (*tlsKey == "") {
+		log.Fatal("both -tls-cert and -tls-key must be set together")
+	}
 	log.Printf("listening on %s (base url %s)", *addr, *baseURL)
+	if *tlsCert != "" {
+		log.Fatal(http.ListenAndServeTLS(*addr, *tlsCert, *tlsKey, mux))
+	}
 	log.Fatal(http.ListenAndServe(*addr, mux))
 }
 
