@@ -134,7 +134,7 @@ func copyOneEmail(conn *imapsync.Conn, r *idResolver, byName map[string]imapsync
 		}
 	}
 
-	fetched, err := conn.FetchEnvelopes(destNames[0], []uint32{newUID})
+	fetched, err := conn.FetchEnvelopes(destNames[0], []uint32{newUID}, true)
 	if err != nil || len(fetched) == 0 {
 		e := setError("serverFail", "copied but failed to re-fetch the new message")
 		return imapsync.Email{}, &e

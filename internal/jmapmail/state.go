@@ -13,7 +13,7 @@ import (
 // conn's account, for use outside a jmapserver.CallContext (e.g. the SSE
 // endpoint's poll loop).
 func ComputeEmailState(conn *imapsync.Conn) (string, error) {
-	emails, _, err := loadAllEmailsWithConn(conn)
+	emails, _, err := loadAllEmailsWithConn(conn, false)
 	if err != nil {
 		return "", err
 	}

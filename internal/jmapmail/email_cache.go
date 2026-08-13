@@ -16,7 +16,7 @@ import (
 // envelope on every call. Falls back to a full per-mailbox fetch on first
 // sync, a UIDVALIDITY change (the mailbox was recreated), or when the
 // server doesn't support CONDSTORE.
-func loadAllEmailsWithConnCached(conn *imapsync.Conn, s *store.Store, account string) ([]imapsync.Email, map[string]imapsync.Mailbox, error) {
+func loadAllEmailsWithConnCached(conn *imapsync.Conn, s *store.Store, account string, withBodyStructure bool) ([]imapsync.Email, map[string]imapsync.Mailbox, error) {
 	mailboxes, err := conn.ListMailboxes()
 	if err != nil {
 		return nil, nil, fmt.Errorf("list mailboxes: %w", err)
@@ -28,7 +28,7 @@ func loadAllEmailsWithConnCached(conn *imapsync.Conn, s *store.Store, account st
 
 	var all []imapsync.Email
 	for _, mb := range mailboxes {
-		emails, err := syncMailboxCached(conn, s, account, mb)
+		emails, err := syncMailboxCached(conn, s, account, mb, withBodyStructure)
 		if err != nil {
 			return nil, nil, fmt.Errorf("sync %q: %w", mb.Name, err)
 		}
@@ -37,7 +37,7 @@ func loadAllEmailsWithConnCached(conn *imapsync.Conn, s *store.Store, account st
 	return all, byName, nil
 }
 
-func syncMailboxCached(conn *imapsync.Conn, s *store.Store, account string, mb imapsync.Mailbox) ([]imapsync.Email, error) {
+func syncMailboxCached(conn *imapsync.Conn, s *store.Store, account string, mb imapsync.Mailbox, withBodyStructure bool) ([]imapsync.Email, error) {
 	ctx := context.Background()
 	cached, err := s.GetMailboxSync(ctx, account, mb.Name)
 	if err != nil && err != store.ErrNotFound {
@@ -72,9 +72,19 @@ func syncMailboxCached(conn *imapsync.Conn, s *store.Store, account string, mb i
 	if err != nil {
 		return nil, err
 	}
-	emails, err := conn.FetchEnvelopes(mb.Name, uids)
+	emails, err := conn.FetchEnvelopes(mb.Name, uids, withBodyStructure)
 	if err != nil {
 		return nil, err
+	}
+	if !withBodyStructure {
+		// A caller that doesn't need BODYSTRUCTURE-derived HasAttachment
+		// must not be the one to (re)populate the persistent cache here:
+		// every message would be written with HasAttachment=false,
+		// silently breaking Email/query's hasAttachment filter for
+		// whoever reads the cache next. Leave the cache stale/absent so
+		// the next caller that actually needs attachment info still
+		// triggers a full, correct rebuild.
+		return emails, nil
 	}
 	cachedEmails := make([]store.CachedEmail, len(emails))
 	for i, e := range emails {

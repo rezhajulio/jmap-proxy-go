@@ -33,6 +33,33 @@ func dedupeIDs(ids []string) []string {
 	return out
 }
 
+// bodyContentProperties are the Email properties that require fetching
+// message body content (BODYSTRUCTURE plus the text/plain and text/html
+// leaf parts) - see needsBodyContent.
+var bodyContentProperties = map[string]bool{
+	"bodyStructure": true,
+	"textBody":      true,
+	"htmlBody":      true,
+	"bodyValues":    true,
+	"preview":       true,
+	"hasAttachment": true,
+}
+
+// needsBodyContent reports whether properties requires fetching body
+// content at all. A nil properties list means "all properties" per RFC
+// 8620 §5.1, which always includes at least one body-dependent property.
+func needsBodyContent(properties *[]string) bool {
+	if properties == nil {
+		return true
+	}
+	for _, p := range *properties {
+		if bodyContentProperties[p] {
+			return true
+		}
+	}
+	return false
+}
+
 // applyProperties restricts obj (already JSON-marshalable) to the given
 // property names, always keeping "id". A nil properties list means "all
 // properties" per RFC 8620 §5.1.

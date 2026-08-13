@@ -49,8 +49,13 @@ func (c *Conn) SearchUIDs(mailboxName string, criteria *imap.SearchCriteria) ([]
 }
 
 // FetchEnvelopes fetches metadata (no body content) for the given UIDs in
-// mailboxName.
-func (c *Conn) FetchEnvelopes(mailboxName string, uids []uint32) ([]Email, error) {
+// mailboxName. withBodyStructure additionally requests BODYSTRUCTURE (and
+// derives HasAttachment from it) - real IMAP servers must parse each
+// message's full MIME tree to answer it, so it dominates the cost of
+// fetching many messages at once. Pass false for bulk/account-wide scans
+// that don't need attachment-filtering correctness; true for a small,
+// bounded set of messages (or a single one) where that cost is negligible.
+func (c *Conn) FetchEnvelopes(mailboxName string, uids []uint32, withBodyStructure bool) ([]Email, error) {
 	if len(uids) == 0 {
 		return nil, nil
 	}
@@ -63,30 +68,37 @@ func (c *Conn) FetchEnvelopes(mailboxName string, uids []uint32) ([]Email, error
 		set.AddNum(imap.UID(u))
 	}
 
-	buffers, err := c.client.Fetch(set, &imap.FetchOptions{
-		UID:           true,
-		Envelope:      true,
-		Flags:         true,
-		InternalDate:  true,
-		RFC822Size:    true,
-		BodyStructure: &imap.FetchItemBodyStructure{},
-	}).Collect()
+	items := &imap.FetchOptions{
+		UID:          true,
+		Envelope:     true,
+		Flags:        true,
+		InternalDate: true,
+		RFC822Size:   true,
+	}
+	if withBodyStructure {
+		items.BodyStructure = &imap.FetchItemBodyStructure{}
+	}
+
+	buffers, err := c.client.Fetch(set, items).Collect()
 	if err != nil {
 		return nil, err
 	}
 
 	emails := make([]Email, len(buffers))
 	for i, b := range buffers {
-		emails[i] = Email{
-			MailboxName:   mailboxName,
-			UID:           uint32(b.UID),
-			Flags:         b.Flags,
-			InternalDate:  b.InternalDate,
-			Size:          uint32(b.RFC822Size),
-			Envelope:      b.Envelope,
-			BodyStructure: b.BodyStructure,
-			HasAttachment: HasAttachment(b.BodyStructure),
+		e := Email{
+			MailboxName:  mailboxName,
+			UID:          uint32(b.UID),
+			Flags:        b.Flags,
+			InternalDate: b.InternalDate,
+			Size:         uint32(b.RFC822Size),
+			Envelope:     b.Envelope,
 		}
+		if withBodyStructure {
+			e.BodyStructure = b.BodyStructure
+			e.HasAttachment = HasAttachment(b.BodyStructure)
+		}
+		emails[i] = e
 	}
 	return emails, nil
 }

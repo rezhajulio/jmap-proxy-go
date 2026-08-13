@@ -29,10 +29,27 @@ func RegisterEmailMethods(r *jmapserver.Router) {
 	r.Handle("Thread/get", handleThreadGet)
 }
 
-// loadAllEmails fetches envelope-only metadata (no body content) for every
-// message in every mailbox. See thread.go's threadGraph doc comment for
-// why this account-wide scan happens on every call.
+// loadAllEmails fetches envelope-only metadata (no body content, no
+// BODYSTRUCTURE) for every message in every mailbox. See thread.go's
+// threadGraph doc comment for why this account-wide scan happens on every
+// call. BODYSTRUCTURE is deliberately skipped: a real IMAP server has to
+// parse each message's full MIME tree to answer it, which dominates the
+// cost of scanning hundreds of messages at once and isn't needed for id
+// lookup, thread grouping, or state hashing - the only things this
+// account-wide scan is for. The one caller that needs BODYSTRUCTURE-derived
+// HasAttachment (Email/query's "hasAttachment" filter) uses
+// loadAllEmailsWithAttachmentInfo instead.
 func loadAllEmails(ctx *jmapserver.CallContext) ([]imapsync.Email, map[string]imapsync.Mailbox, error) {
+	return loadAllEmailsFromContext(ctx, false)
+}
+
+// loadAllEmailsWithAttachmentInfo is loadAllEmails plus BODYSTRUCTURE and
+// HasAttachment, for Email/query's "hasAttachment" filter.
+func loadAllEmailsWithAttachmentInfo(ctx *jmapserver.CallContext) ([]imapsync.Email, map[string]imapsync.Mailbox, error) {
+	return loadAllEmailsFromContext(ctx, true)
+}
+
+func loadAllEmailsFromContext(ctx *jmapserver.CallContext, withBodyStructure bool) ([]imapsync.Email, map[string]imapsync.Mailbox, error) {
 	conn, err := connFromContext(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -41,15 +58,15 @@ func loadAllEmails(ctx *jmapserver.CallContext) ([]imapsync.Email, map[string]im
 	// internal/jmapmail/email_cache.go); a full rescan is still correct
 	// without one, just slower on large mailboxes.
 	if s, serr := storeFromContext(ctx); serr == nil {
-		return loadAllEmailsWithConnCached(conn, s, ctx.AccountID)
+		return loadAllEmailsWithConnCached(conn, s, ctx.AccountID, withBodyStructure)
 	}
-	return loadAllEmailsWithConn(conn)
+	return loadAllEmailsWithConn(conn, withBodyStructure)
 }
 
 // loadAllEmailsWithConn is loadAllEmails' conn-only core, reusable by
 // callers with no jmapserver.CallContext (e.g. the SSE endpoint's
 // background poll loop - see ComputeEmailState).
-func loadAllEmailsWithConn(conn *imapsync.Conn) ([]imapsync.Email, map[string]imapsync.Mailbox, error) {
+func loadAllEmailsWithConn(conn *imapsync.Conn, withBodyStructure bool) ([]imapsync.Email, map[string]imapsync.Mailbox, error) {
 	mailboxes, err := conn.ListMailboxes()
 	if err != nil {
 		return nil, nil, fmt.Errorf("list mailboxes: %w", err)
@@ -65,7 +82,7 @@ func loadAllEmailsWithConn(conn *imapsync.Conn) ([]imapsync.Email, map[string]im
 		if err != nil {
 			return nil, nil, fmt.Errorf("search %q: %w", mb.Name, err)
 		}
-		envs, err := conn.FetchEnvelopes(mb.Name, uids)
+		envs, err := conn.FetchEnvelopes(mb.Name, uids, withBodyStructure)
 		if err != nil {
 			return nil, nil, fmt.Errorf("fetch envelopes %q: %w", mb.Name, err)
 		}
@@ -126,15 +143,19 @@ func handleEmailGet(ctx *jmapserver.CallContext, rawArgs json.RawMessage) (any, 
 			result.NotFound = append(result.NotFound, id)
 			continue
 		}
-		text, err := conn.FetchTextParts(msg.MailboxName, msg.UID, msg.BodyStructure)
-		if err != nil {
-			return nil, fmt.Errorf("fetch body for %s: %w", id, err)
+		var text *imapsync.TextParts
+		if needsBodyContent(args.Properties) {
+			t, err := conn.FetchTextParts(msg.MailboxName, msg.UID, msg.BodyStructure)
+			if err != nil {
+				return nil, fmt.Errorf("fetch body for %s: %w", id, err)
+			}
+			text = &t
 		}
 		messageID := ""
 		if msg.Envelope != nil {
 			messageID = msg.Envelope.MessageID
 		}
-		jm := fromIMAPEmail(r, msg, threadIDFor(graph, messageID, id), &text)
+		jm := fromIMAPEmail(r, msg, threadIDFor(graph, messageID, id), text)
 		filtered, err := applyProperties(jm, args.Properties)
 		if err != nil {
 			return nil, err
@@ -267,7 +288,7 @@ func emailFilteredSortedIDs(ctx *jmapserver.CallContext, filter map[string]any, 
 		}
 	}
 
-	allEmails, _, err := loadAllEmails(ctx)
+	allEmails, _, err := loadAllEmailsWithAttachmentInfo(ctx)
 	if err != nil {
 		return nil, "", err
 	}

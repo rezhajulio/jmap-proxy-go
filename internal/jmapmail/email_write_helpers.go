@@ -61,7 +61,7 @@ func appendAndFetch(conn *imapsync.Conn, mailboxNames []string, content []byte, 
 		_, _ = conn.CopyMessage(primary, uid, extra)
 	}
 
-	fetched, err := conn.FetchEnvelopes(primary, []uint32{uid})
+	fetched, err := conn.FetchEnvelopes(primary, []uint32{uid}, true)
 	if err != nil || len(fetched) == 0 {
 		e := setError("serverFail", "appended but failed to re-fetch the new message")
 		return imapsync.Email{}, &e
