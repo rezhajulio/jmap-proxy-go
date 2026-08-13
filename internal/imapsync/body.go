@@ -20,6 +20,7 @@ type TextParts struct {
 	Text          string
 	HTML          string
 	HasAttachment bool
+	BodyStructure imap.BodyStructure
 }
 
 // leafPart is one text/plain or text/html part found while walking a body
@@ -106,7 +107,7 @@ func (c *Conn) FetchTextParts(mailboxName string, uid uint32, bs imap.BodyStruct
 		bs = fetched
 	}
 	textPart, htmlPart, hasAttachment := planBody(bs)
-	result := TextParts{HasAttachment: hasAttachment}
+	result := TextParts{HasAttachment: hasAttachment, BodyStructure: bs}
 	if textPart == nil && htmlPart == nil {
 		return result, nil
 	}

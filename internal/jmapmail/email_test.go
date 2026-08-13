@@ -65,6 +65,67 @@ func TestFromIMAPEmailWithBody(t *testing.T) {
 	}
 }
 
+func TestFromIMAPEmailExposesFullBodyStructureAndPartBlobIDs(t *testing.T) {
+	r := testResolver(t)
+	structure := &imap.BodyStructureMultiPart{
+		Subtype: "alternative",
+		Children: []imap.BodyStructure{
+			&imap.BodyStructureSinglePart{Type: "TEXT", Subtype: "PLAIN", Params: map[string]string{"charset": "utf-8"}, Size: 12},
+			&imap.BodyStructureSinglePart{Type: "TEXT", Subtype: "HTML", Params: map[string]string{"charset": "utf-8"}, Size: 25},
+		},
+	}
+	msg := imapsync.Email{MailboxName: "INBOX", UID: 7, Envelope: &imap.Envelope{}}
+	text := &imapsync.TextParts{Text: "plain", HTML: "<p>html</p>", BodyStructure: structure}
+	jm := fromIMAPEmail(r, msg, "thread1", text)
+
+	if jm.BodyStructure == nil || jm.BodyStructure.Type != "multipart/alternative" {
+		t.Fatalf("unexpected root body structure: %+v", jm.BodyStructure)
+	}
+	if jm.BodyStructure.BlobID != "" || jm.BodyStructure.PartID != "" {
+		t.Fatalf("multipart root must not have a blob or part ID: %+v", jm.BodyStructure)
+	}
+	if len(jm.BodyStructure.SubParts) != 2 {
+		t.Fatalf("subparts = %+v", jm.BodyStructure.SubParts)
+	}
+	plain := jm.BodyStructure.SubParts[0]
+	if plain.PartID != "1" || plain.BlobID != encodePartBlobID("INBOX", 7, "1") || plain.Charset != "utf-8" || plain.Size != 12 {
+		t.Fatalf("unexpected plain part: %+v", plain)
+	}
+	if len(jm.TextBody) != 1 || jm.TextBody[0].PartID != "1" || jm.BodyValues["1"].Value != "plain" {
+		t.Fatalf("text representation does not refer to MIME part: %+v / %+v", jm.TextBody, jm.BodyValues)
+	}
+	if len(jm.HTMLBody) != 1 || jm.HTMLBody[0].PartID != "2" || jm.BodyValues["2"].Value != "<p>html</p>" {
+		t.Fatalf("HTML representation does not refer to MIME part: %+v / %+v", jm.HTMLBody, jm.BodyValues)
+	}
+}
+
+func TestPartBlobIDRoundTrips(t *testing.T) {
+	id := encodePartBlobID("Archive/2026", 42, "1.2")
+	mailbox, uid, partID, err := decodePartBlobID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mailbox != "Archive/2026" || uid != 42 || partID != "1.2" {
+		t.Fatalf("got (%q, %d, %q)", mailbox, uid, partID)
+	}
+}
+
+func TestFromIMAPEmailSinglePartHasPartAndBlobID(t *testing.T) {
+	r := testResolver(t)
+	msg := imapsync.Email{MailboxName: "INBOX", UID: 8, Envelope: &imap.Envelope{}}
+	text := &imapsync.TextParts{
+		Text:          "hello",
+		BodyStructure: &imap.BodyStructureSinglePart{Type: "TEXT", Subtype: "PLAIN", Size: 5},
+	}
+	jm := fromIMAPEmail(r, msg, "thread1", text)
+	if jm.BodyStructure == nil || jm.BodyStructure.PartID != "1" {
+		t.Fatalf("single-part body = %+v", jm.BodyStructure)
+	}
+	if jm.BodyStructure.BlobID != encodePartBlobID("INBOX", 8, "1") {
+		t.Fatalf("single-part blob id = %q", jm.BodyStructure.BlobID)
+	}
+}
+
 func TestTruncatePreviewCollapsesWhitespaceAndLimitsLength(t *testing.T) {
 	long := strings.Repeat("word ", 100)
 	preview := truncatePreview(long)

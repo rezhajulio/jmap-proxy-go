@@ -1,7 +1,13 @@
 package imapsync
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
+	"io"
+	"mime/quotedprintable"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
@@ -96,4 +102,69 @@ func (c *Conn) FetchRaw(mailboxName string, uid uint32) ([]byte, error) {
 		return nil, fmt.Errorf("message %s uid %d not found", mailboxName, uid)
 	}
 	return buffers[0].FindBodySection(&imap.FetchItemBodySection{Peek: true}), nil
+}
+
+// FetchPart fetches the decoded MIME body part designated by a JMAP/IMAP part
+// path (for example "1.2"). It reverses Content-Transfer-Encoding as RFC
+// 8621 requires for EmailBodyPart blobs; PEEK never marks a message as seen.
+func (c *Conn) FetchPart(mailboxName string, uid uint32, partID string) ([]byte, error) {
+	path := make([]int, 0, strings.Count(partID, ".")+1)
+	for _, component := range strings.Split(partID, ".") {
+		n, err := strconv.Atoi(component)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("invalid MIME part id %q", partID)
+		}
+		path = append(path, n)
+	}
+	bs, err := c.fetchBodyStructure(mailboxName, uid)
+	if err != nil {
+		return nil, err
+	}
+	var encoding string
+	found := false
+	bs.Walk(func(partPath []int, part imap.BodyStructure) bool {
+		if pathPartID(partPath) != partID {
+			return true
+		}
+		if single, ok := part.(*imap.BodyStructureSinglePart); ok {
+			encoding = single.Encoding
+			found = true
+		}
+		return false
+	})
+	if !found {
+		return nil, fmt.Errorf("MIME part %q not found", partID)
+	}
+	if err := c.selectReadOnly(mailboxName); err != nil {
+		return nil, err
+	}
+	section := &imap.FetchItemBodySection{Part: path, Peek: true}
+	buffers, err := c.client.Fetch(imap.UIDSetNum(imap.UID(uid)), &imap.FetchOptions{BodySection: []*imap.FetchItemBodySection{section}}).Collect()
+	if err != nil {
+		return nil, err
+	}
+	if len(buffers) == 0 {
+		return nil, fmt.Errorf("message %s uid %d not found", mailboxName, uid)
+	}
+	raw := buffers[0].FindBodySection(section)
+	return decodeTransfer(raw, encoding)
+}
+
+func pathPartID(path []int) string {
+	parts := make([]string, len(path))
+	for i, n := range path {
+		parts[i] = strconv.Itoa(n)
+	}
+	return strings.Join(parts, ".")
+}
+
+func decodeTransfer(raw []byte, encoding string) ([]byte, error) {
+	var r io.Reader = bytes.NewReader(raw)
+	switch strings.ToLower(encoding) {
+	case "base64":
+		r = base64.NewDecoder(base64.StdEncoding, r)
+	case "quoted-printable":
+		r = quotedprintable.NewReader(r)
+	}
+	return io.ReadAll(r)
 }

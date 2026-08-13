@@ -52,6 +52,11 @@ func resolveBlob(ctx context.Context, s *store.Store, conn *imapsync.Conn, accou
 				return raw, "message/rfc822", true, nil
 			}
 		}
+		if mailboxName, uid, partID, derr := decodePartBlobID(blobID); derr == nil {
+			if part, ferr := conn.FetchPart(mailboxName, uid, partID); ferr == nil {
+				return part, "application/octet-stream", true, nil
+			}
+		}
 	}
 
 	blob, err := s.GetBlob(ctx, accountID, blobID)
