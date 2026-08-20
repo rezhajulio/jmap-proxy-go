@@ -162,10 +162,11 @@ func cmdServe(args []string) {
 		log.Fatal("both -tls-cert and -tls-key must be set together")
 	}
 	log.Printf("listening on %s (base url %s)", *addr, *baseURL)
+	handler := jmapserver.CORSMiddleware(mux)
 	if *tlsCert != "" {
-		log.Fatal(http.ListenAndServeTLS(*addr, *tlsCert, *tlsKey, mux))
+		log.Fatal(http.ListenAndServeTLS(*addr, *tlsCert, *tlsKey, handler))
 	}
-	log.Fatal(http.ListenAndServe(*addr, mux))
+	log.Fatal(http.ListenAndServe(*addr, handler))
 }
 
 type accountAuthenticator struct {

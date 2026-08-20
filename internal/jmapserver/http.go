@@ -37,6 +37,22 @@ type Server struct {
 	PrepareContext func(ctx *CallContext) (cleanup func(), err error)
 }
 
+// CORSMiddleware adds a permissive CORS policy (Access-Control-Allow-Origin:
+// *) so browser-based JMAP clients on other origins can reach this server.
+// Preflight OPTIONS requests are answered directly, ahead of auth.
+func CORSMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // WellKnownHandler implements GET /.well-known/jmap -> 301 -> /session.
 func (s *Server) WellKnownHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
