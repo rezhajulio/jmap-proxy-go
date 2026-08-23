@@ -51,6 +51,19 @@ type CoreCapability struct {
 	CollationAlgorithms   []string `json:"collationAlgorithms"`
 }
 
+// MailCapability is the value advertised in accountCapabilities for
+// urn:ietf:params:jmap:mail (RFC 8621 §4.1). MaxMailboxesPerEmail and
+// MaxMailboxDepth are nullable per spec (null = no limit); the IMAP backend
+// enforces neither, so both stay nil.
+type MailCapability struct {
+	MaxMailboxesPerEmail       *uint64  `json:"maxMailboxesPerEmail"`
+	MaxMailboxDepth            *uint64  `json:"maxMailboxDepth"`
+	MaxSizeMailboxName         uint64   `json:"maxSizeMailboxName"`
+	MaxSizeAttachmentsPerEmail uint64   `json:"maxSizeAttachmentsPerEmail"`
+	EmailQuerySortOptions      []string `json:"emailQuerySortOptions"`
+	MayCreateTopLevelMailbox   bool     `json:"mayCreateTopLevelMailbox"`
+}
+
 // BuildSession assembles a session object for a single-account (accountId ==
 // username) IMAP-backed deployment.
 func BuildSession(baseURL, username, state string) Session {
@@ -80,7 +93,14 @@ func BuildSession(baseURL, username, state string) Session {
 				IsPersonal: true,
 				IsReadOnly: false,
 				AccountCapabilities: map[string]any{
-					CapMail:       map[string]any{},
+					CapMail: MailCapability{
+						MaxMailboxesPerEmail:       nil,
+						MaxMailboxDepth:            nil,
+						MaxSizeMailboxName:         255,
+						MaxSizeAttachmentsPerEmail: 50_000_000,
+						EmailQuerySortOptions:      []string{"receivedAt", "size", "subject"},
+						MayCreateTopLevelMailbox:   true,
+					},
 					CapSubmission: map[string]any{},
 					CapQuota:      map[string]any{},
 				},
