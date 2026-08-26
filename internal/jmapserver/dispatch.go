@@ -275,8 +275,9 @@ func NewMethodError(errType, description string) error {
 // {"resultOf": callId, "name": methodName, "path": jsonPointer} anywhere a
 // property is expected, per RFC 8620 §3.7 ("ResultReference"). The argument
 // name is the referenced property's name prefixed with "#" (e.g. "#ids"
-// resolves into "ids"), so we look for object keys starting with "#" and
-// replace them with the dereferenced value under the un-prefixed key.
+// resolves into "ids"), so we look for object keys containing "#"
+// (a trailing-"#" spelling such as "ids#" is accepted too) and replace
+// them with the dereferenced value under the un-prefixed key.
 func resolveReferences(args json.RawMessage, prior []MethodCall, createdIDs map[string]string) (json.RawMessage, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(args, &obj); err != nil {
@@ -286,7 +287,11 @@ func resolveReferences(args json.RawMessage, prior []MethodCall, createdIDs map[
 
 	resolved := map[string]json.RawMessage{}
 	for k, v := range obj {
-		if !strings.HasPrefix(k, "#") {
+		// RFC 8620 section 3.7 names the argument "#propName", but some
+		// clients send "propName#" instead (e.g. "#ids" vs "ids#"). Accept
+		// either spelling: any key containing "#" whose value is a result-
+		// reference object is resolved into the un-prefixed property name.
+		if !strings.Contains(k, "#") {
 			resolved[k] = v
 			continue
 		}
@@ -319,7 +324,7 @@ func resolveReferences(args json.RawMessage, prior []MethodCall, createdIDs map[
 			return nil, fmt.Errorf("result reference %q: %w", k, err)
 		}
 
-		propName := strings.TrimPrefix(k, "#")
+		propName := strings.Trim(k, "#")
 		resolved[propName] = mustMarshal(val)
 	}
 

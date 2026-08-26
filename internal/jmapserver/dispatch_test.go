@@ -253,3 +253,40 @@ func TestBuildSession(t *testing.T) {
 		t.Fatalf("expected submission account capability advertised: %+v", s.Accounts["user@example.com"])
 	}
 }
+
+func TestResultReferenceTrailingHashSpelling(t *testing.T) {
+	r := NewRouter()
+	r.Handle("Test/list", func(ctx *CallContext, args json.RawMessage) (any, error) {
+		return map[string]any{"ids": []string{"a", "b"}}, nil
+	})
+	r.Handle("Test/get", func(ctx *CallContext, args json.RawMessage) (any, error) {
+		var parsed struct {
+			IDs []string `json:"ids"`
+		}
+		if err := json.Unmarshal(args, &parsed); err != nil {
+			return nil, err
+		}
+		return map[string]any{"received": parsed.IDs}, nil
+	})
+
+	req := &Request{
+		Using: []string{CapCore},
+		MethodCalls: []MethodCall{
+			{Name: "Test/list", Args: json.RawMessage(`{}`), ID: "c1"},
+			{Name: "Test/get", Args: json.RawMessage(`{"ids#":{"resultOf":"c1","name":"Test/list","path":"/ids"}}`), ID: "c2"},
+		},
+	}
+	responses, _ := r.Dispatch(&CallContext{}, req)
+	if len(responses) != 2 || responses[1].Name != "Test/get" {
+		t.Fatalf("unexpected responses: %+v", responses)
+	}
+	var got struct {
+		Received []string `json:"received"`
+	}
+	if err := json.Unmarshal(responses[1].Args, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Received) != 2 || got.Received[0] != "a" || got.Received[1] != "b" {
+		t.Fatalf("trailing-# reference not resolved, got %v", got.Received)
+	}
+}
