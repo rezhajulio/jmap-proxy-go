@@ -98,6 +98,9 @@ type MethodHandler func(ctx *CallContext, args json.RawMessage) (result any, err
 type CallContext struct {
 	AccountID string
 	Username  string
+	// ReadOnly is set when the request authenticated with a read-only
+	// token; Dispatch then refuses every non-read method.
+	ReadOnly bool
 	// Values holds request-scoped state set up by Server.PrepareContext
 	// (e.g. an IMAP connection), so method handlers in other packages don't
 	// need jmapserver to know about their concrete types.
@@ -170,6 +173,11 @@ func (r *Router) Dispatch(ctx *CallContext, req *Request) ([]MethodCall, map[str
 			continue
 		}
 		resolvedArgs = substituteCreationIDs(resolvedArgs, createdIDs)
+
+		if ctx.ReadOnly && !IsReadMethod(call.Name) {
+			responses = append(responses, MethodError(call.ID, "forbidden", "read-only token cannot call "+call.Name))
+			continue
+		}
 
 		handler, ok := r.handlers[call.Name]
 		if !ok {

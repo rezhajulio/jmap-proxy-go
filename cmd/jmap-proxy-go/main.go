@@ -34,6 +34,8 @@ func main() {
 		cmdServe(os.Args[2:])
 	case "account":
 		cmdAccount(os.Args[2:])
+	case "token":
+		cmdToken(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -43,7 +45,9 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   jmap-proxy-go serve [flags]
-  jmap-proxy-go account set [flags]   (reads password from stdin)`)
+  jmap-proxy-go account set [flags]   (reads password from stdin)
+  jmap-proxy-go account list|delete [flags]
+  jmap-proxy-go token create|list|revoke [flags]`)
 }
 
 func defaultDataDir() string {
@@ -100,6 +104,10 @@ func cmdServe(args []string) {
 	dbPath := fs.String("db", filepath.Join(defaultDataDir(), "jmap-proxy.db"), "sqlite database path")
 	keyPath := fs.String("master-key-file", filepath.Join(defaultDataDir(), "master.key"), "AES-256-GCM master key file (base64, generated if absent)")
 	autoProvisionHost := fs.String("auto-provision-host", "", "if set, an unknown email is auto-registered on first login that authenticates against this IMAP+SMTP host (993/ssl, 465/ssl)")
+	tokenIdleDays := fs.Int("token-idle-days", 90, "delete bearer tokens unused for this many days (0 = never expire)")
+	disableBasic := fs.Bool("disable-basic-auth", false, "refuse Basic auth (mailbox password) and accept only bearer tokens")
+	trustXFF := fs.Bool("trust-forwarded-for", false, "rate-limit by the last X-Forwarded-For entry (only behind a reverse proxy that always sets it)")
+	authFailMax := fs.Int("auth-fail-max", 20, "failed auth attempts per IP per 15 minutes before 429 (0 = off)")
 	fs.Parse(args)
 
 	masterKey, err := loadOrCreateMasterKey(*keyPath)
@@ -132,6 +140,12 @@ func cmdServe(args []string) {
 		Router:  router,
 		Auth:    auth,
 		BaseURL: *baseURL,
+
+		Tokens:            &tokenAuthenticator{store: db, idleDays: *tokenIdleDays},
+		DisableBasicAuth:  *disableBasic,
+		TrustForwardedFor: *trustXFF,
+		AuthFailMax:       *authFailMax,
+
 		SessionState: func(accountID string) string {
 			state, err := backend.sessionState(accountID)
 			if err != nil {
@@ -167,6 +181,24 @@ func cmdServe(args []string) {
 		log.Fatal(http.ListenAndServeTLS(*addr, *tlsCert, *tlsKey, handler))
 	}
 	log.Fatal(http.ListenAndServe(*addr, handler))
+}
+
+// tokenAuthenticator implements jmapserver.TokenAuthenticator on the tokens
+// table.
+type tokenAuthenticator struct {
+	store    *store.Store
+	idleDays int
+}
+
+func (a *tokenAuthenticator) AuthenticateToken(ctx context.Context, token, clientIP string) (string, string, bool, error) {
+	t, err := a.store.LookupToken(ctx, token, clientIP, a.idleDays)
+	if err == store.ErrNotFound {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	return t.Account, t.Scope, true, nil
 }
 
 type accountAuthenticator struct {
@@ -349,6 +381,10 @@ func (b *stateBackend) AccountStates(ctx context.Context, accountID string, type
 }
 
 func cmdAccount(args []string) {
+	if len(args) >= 1 && (args[0] == "list" || args[0] == "delete") {
+		cmdAccountAdmin(args[0], args[1:])
+		return
+	}
 	if len(args) < 1 || args[0] != "set" {
 		usage()
 		os.Exit(2)
@@ -418,4 +454,114 @@ func cmdAccount(args []string) {
 		log.Fatalf("save account: %v", err)
 	}
 	fmt.Printf("account %s saved to %s\n", *email, *dbPath)
+}
+
+func cmdAccountAdmin(sub string, args []string) {
+	fs := flag.NewFlagSet("account "+sub, flag.ExitOnError)
+	dbPath := fs.String("db", filepath.Join(defaultDataDir(), "jmap-proxy.db"), "sqlite database path")
+	email := fs.String("email", "", "account email (required for delete)")
+	fs.Parse(args)
+	db, err := store.Open(*dbPath)
+	if err != nil {
+		log.Fatalf("open store: %v", err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	switch sub {
+	case "list":
+		accts, err := db.ListAccounts(ctx)
+		if err != nil {
+			log.Fatalf("list accounts: %v", err)
+		}
+		for _, a := range accts {
+			fmt.Printf("%s\timap=%s:%d/%s\tsmtp=%s:%d/%s\tlogin=%s\n", a.Email,
+				a.IMAPHost, a.IMAPPort, a.IMAPSecurity, a.SMTPHost, a.SMTPPort, a.SMTPSecurity, a.LoginUser)
+		}
+	case "delete":
+		if *email == "" {
+			fmt.Fprintln(os.Stderr, "account delete: -email is required")
+			os.Exit(2)
+		}
+		ok, err := db.DeleteAccount(ctx, *email)
+		if err != nil {
+			log.Fatalf("delete account: %v", err)
+		}
+		if !ok {
+			log.Fatalf("no such account %s", *email)
+		}
+		fmt.Printf("account %s deleted (tokens and cached state removed)\n", *email)
+	}
+}
+
+func cmdToken(args []string) {
+	if len(args) < 1 {
+		usage()
+		os.Exit(2)
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("token "+sub, flag.ExitOnError)
+	dbPath := fs.String("db", filepath.Join(defaultDataDir(), "jmap-proxy.db"), "sqlite database path")
+	account := fs.String("account", "", "account email")
+	scope := fs.String("scope", "ro", "token scope: ro (read methods only) or rw")
+	label := fs.String("label", "", "free-form label, e.g. the client using the token")
+	id := fs.Int64("id", 0, "token id (from token list)")
+	fs.Parse(args[1:])
+
+	db, err := store.Open(*dbPath)
+	if err != nil {
+		log.Fatalf("open store: %v", err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+
+	switch sub {
+	case "create":
+		if *account == "" {
+			fmt.Fprintln(os.Stderr, "token create: -account is required")
+			os.Exit(2)
+		}
+		token, tid, err := db.CreateToken(ctx, *account, *scope, *label)
+		if err != nil {
+			log.Fatalf("create token: %v", err)
+		}
+		fmt.Fprintf(os.Stderr, "token %d created for %s (scope %s). It is shown once; store it now.\n", tid, *account, *scope)
+		fmt.Println(token)
+	case "list":
+		toks, err := db.ListTokens(ctx, *account)
+		if err != nil {
+			log.Fatalf("list tokens: %v", err)
+		}
+		for _, t := range toks {
+			used := "never"
+			if t.LastUsed != nil {
+				used = t.LastUsed.Format("2006-01-02T15:04:05Z")
+			}
+			fmt.Printf("%d\t%s\t%s\tlabel=%q\tcreated=%s\tlast_used=%s\tlast_ip=%s\n",
+				t.ID, t.Account, t.Scope, t.Label, t.CreatedAt.Format("2006-01-02"), used, t.LastIP)
+		}
+	case "revoke":
+		switch {
+		case *id != 0:
+			ok, err := db.RevokeToken(ctx, *id)
+			if err != nil {
+				log.Fatalf("revoke token: %v", err)
+			}
+			if !ok {
+				log.Fatalf("no such token %d", *id)
+			}
+			fmt.Printf("token %d revoked\n", *id)
+		case *account != "":
+			n, err := db.RevokeAccountTokens(ctx, *account)
+			if err != nil {
+				log.Fatalf("revoke tokens: %v", err)
+			}
+			fmt.Printf("%d token(s) revoked for %s\n", n, *account)
+		default:
+			fmt.Fprintln(os.Stderr, "token revoke: -id or -account is required")
+			os.Exit(2)
+		}
+	default:
+		usage()
+		os.Exit(2)
+	}
 }
