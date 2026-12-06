@@ -37,7 +37,7 @@ const ssePollInterval = 5 * time.Second
 // whenever a subscribed type's token changes, which is functionally push
 // (RFC 8620 doesn't mandate a maximum latency) but not low-latency.
 func (s *Server) EventSourceHandler() http.HandlerFunc {
-	return requireBasicAuth(s.Auth, func(w http.ResponseWriter, r *http.Request, username string) {
+	return s.requireAuth(func(w http.ResponseWriter, r *http.Request, username string) {
 		flusher, ok := w.(http.Flusher)
 		if !ok {
 			writeProblem(w, problem("serverFail", http.StatusInternalServerError, "streaming not supported"))

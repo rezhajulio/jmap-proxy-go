@@ -16,7 +16,7 @@ type Store struct {
 }
 
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)")
+	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +94,10 @@ CREATE TABLE IF NOT EXISTS mailbox_sync (
 	updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	PRIMARY KEY (account, mailbox_name)
 );`)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, tokenSchema)
 	return err
 }
 

@@ -40,11 +40,77 @@ echo "$IMAP_PASSWORD" | ./jmap-proxy-go account set \
 ```
 
 Point any JMAP client at `http://localhost:9000/.well-known/jmap` with Basic
-auth (the account email + its IMAP password).
+auth (the account email + its IMAP password), or with a bearer token (see
+[Bearer tokens](#bearer-tokens-agent-access-without-the-mailbox-password)).
 
 Account credentials are stored AES-256-GCM-encrypted in a local SQLite
 database (`account set`/`serve` share a master key file, generated on first
 run — see `-master-key-file`).
+
+## Bearer tokens (agent access without the mailbox password)
+
+Basic auth sends the real IMAP password on every request. For scripts and
+agents, create a revocable bearer token instead. The mailbox password stays
+in the server's encrypted store and never leaves it.
+
+```sh
+# Create a token (printed once, stored only as a SHA-256 hash).
+./jmap-proxy-go token create -account you@example.com -scope ro -label my-agent
+
+# Use it on every endpoint (/session, /jmap, /upload, /download, /eventsource).
+curl -H "Authorization: Bearer jpt_..." https://jmap.example.com/session
+
+./jmap-proxy-go token list [-account you@example.com]
+./jmap-proxy-go token revoke -id 3          # or: -account you@example.com
+./jmap-proxy-go account list
+./jmap-proxy-go account delete -email you@example.com   # also drops its tokens
+```
+
+Scopes:
+
+- `ro` runs read methods only: `Core/echo` and any method ending in `/get`,
+  `/query`, `/changes`, `/queryChanges` or `/parse`. Everything else
+  (`Email/set`, `Mailbox/set`, `Email/import`, `Email/copy`,
+  `EmailSubmission/set`, unknown methods) gets a `forbidden` method error,
+  and `POST /upload` returns 403. It is an allowlist, so new write methods
+  are denied by default.
+- `rw` can call every method, including sending mail.
+
+`serve` flags:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-token-idle-days` | 90 | Delete tokens unused for this long (0 = never) |
+| `-disable-basic-auth` | off | Accept only bearer tokens; the mailbox password stops working over HTTP |
+| `-auth-fail-max` | 20 | Failed auth attempts per IP per 15 minutes before HTTP 429 (0 = off) |
+| `-trust-forwarded-for` | off | Rate-limit on the last `X-Forwarded-For` entry. Set only behind a reverse proxy that always sets it |
+
+Run `token` and `account` commands with the same `-db` as `serve`. The
+database waits up to 5 seconds on a lock, so they can run while the server
+is up.
+
+Deployment notes: tokens travel in a header, so serve over TLS. Put Caddy or
+nginx in front, or use `-tls-cert`/`-tls-key`. Keep the SQLite file and
+`master.key` on the server only, readable by the service user. Limits: tokens
+are per account, not per mailbox folder, and `ro` does not restrict which
+messages can be read.
+
+### MXroute
+
+MXroute uses the same server name for IMAP and SMTP. Copy it from the
+control panel's Email Clients page (it looks like `name.mxrouting.net`). The
+username is the full mailbox address.
+
+```sh
+echo "$MAILBOX_PASSWORD" | ./jmap-proxy-go account set \
+  -email you@yourdomain.com \
+  -imap-host name.mxrouting.net -imap-port 993 -imap-security ssl \
+  -smtp-host name.mxrouting.net -smtp-port 465 -smtp-security ssl
+```
+
+Source: https://docs.mxroute.com/docs/quick-setup.html (IMAP 993 and SMTP 465
+with SSL/TLS; STARTTLS alternatives are 143, 587 and 2525). Not tested against
+a live MXroute mailbox.
 
 ## Testing
 

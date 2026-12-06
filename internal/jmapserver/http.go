@@ -3,6 +3,8 @@ package jmapserver
 import (
 	"encoding/json"
 	"net/http"
+	"sync"
+	"time"
 )
 
 const problemContentType = "application/problem+json"
@@ -35,6 +37,35 @@ type Server struct {
 	// cleanup, if non-nil, runs after every method call in the batch has
 	// been dispatched. Optional.
 	PrepareContext func(ctx *CallContext) (cleanup func(), err error)
+
+	// Tokens, if set, enables "Authorization: Bearer" auth.
+	Tokens TokenAuthenticator
+	// DisableBasicAuth refuses Basic auth, so the mailbox password is never
+	// accepted over HTTP and only bearer tokens work.
+	DisableBasicAuth bool
+	// TrustForwardedFor makes failed-auth rate limiting key on the last
+	// X-Forwarded-For entry instead of the TCP peer. Only set it behind a
+	// reverse proxy that always sets the header.
+	TrustForwardedFor bool
+	// AuthFailMax is the number of failed auth attempts per client IP within
+	// AuthFailWindow before further attempts get 429. Zero disables it.
+	AuthFailMax    int
+	AuthFailWindow time.Duration
+
+	limiterOnce sync.Once
+	limiterV    *failLimiter
+}
+
+func (s *Server) initLimiter() {
+	s.limiterOnce.Do(func() {
+		if s.AuthFailMax > 0 {
+			w := s.AuthFailWindow
+			if w <= 0 {
+				w = 15 * time.Minute
+			}
+			s.limiterV = newFailLimiter(s.AuthFailMax, w)
+		}
+	})
 }
 
 // CORSMiddleware adds a permissive CORS policy (Access-Control-Allow-Origin:
@@ -62,7 +93,7 @@ func (s *Server) WellKnownHandler() http.HandlerFunc {
 
 // SessionHandler implements GET /session.
 func (s *Server) SessionHandler() http.HandlerFunc {
-	return requireBasicAuth(s.Auth, func(w http.ResponseWriter, r *http.Request, username string) {
+	return s.requireAuth(func(w http.ResponseWriter, r *http.Request, username string) {
 		state := s.SessionState(username)
 		session := BuildSession(s.BaseURL, username, state)
 		w.Header().Set("Content-Type", "application/json")
@@ -72,7 +103,7 @@ func (s *Server) SessionHandler() http.HandlerFunc {
 
 // JMAPHandler implements POST /jmap.
 func (s *Server) JMAPHandler() http.HandlerFunc {
-	return requireBasicAuth(s.Auth, func(w http.ResponseWriter, r *http.Request, username string) {
+	return s.requireAuth(func(w http.ResponseWriter, r *http.Request, username string) {
 		if r.Method != http.MethodPost {
 			writeProblem(w, problem("notRequest", http.StatusMethodNotAllowed, "POST required"))
 			return
@@ -90,7 +121,7 @@ func (s *Server) JMAPHandler() http.HandlerFunc {
 			return
 		}
 
-		ctx := &CallContext{AccountID: username, Username: username, Values: map[string]any{}}
+		ctx := &CallContext{AccountID: username, Username: username, ReadOnly: scopeFromRequest(r) == ScopeReadOnly, Values: map[string]any{}}
 		if s.PrepareContext != nil {
 			cleanup, err := s.PrepareContext(ctx)
 			if cleanup != nil {

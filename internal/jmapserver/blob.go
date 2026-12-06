@@ -29,10 +29,14 @@ type uploadResponse struct {
 
 // UploadHandler implements POST /upload/{accountId}.
 func (s *Server) UploadHandler(maxSize int64) http.HandlerFunc {
-	return requireBasicAuth(s.Auth, func(w http.ResponseWriter, r *http.Request, username string) {
+	return s.requireAuth(func(w http.ResponseWriter, r *http.Request, username string) {
 		accountID := r.PathValue("accountId")
 		if accountID != username {
 			writeProblem(w, problem("notFound", http.StatusNotFound, "no such account"))
+			return
+		}
+		if scopeFromRequest(r) == ScopeReadOnly {
+			writeProblem(w, problem("forbidden", http.StatusForbidden, "read-only token cannot upload"))
 			return
 		}
 
@@ -68,7 +72,7 @@ func (s *Server) UploadHandler(maxSize int64) http.HandlerFunc {
 
 // DownloadHandler implements GET /download/{accountId}/{blobId}/{name}.
 func (s *Server) DownloadHandler() http.HandlerFunc {
-	return requireBasicAuth(s.Auth, func(w http.ResponseWriter, r *http.Request, username string) {
+	return s.requireAuth(func(w http.ResponseWriter, r *http.Request, username string) {
 		accountID := r.PathValue("accountId")
 		if accountID != username {
 			writeProblem(w, problem("notFound", http.StatusNotFound, "no such account"))
